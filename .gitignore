@@ -1,0 +1,19 @@
+# Build output
+doorward.exe
+doorward.exe~
+doorward
+*.test
+*.out
+*.prof
+
+# Generated coverage report
+coverage.html
+
+# Local runtime configuration
+services.json
+
+# End-to-end build output and reports
+e2e/doorward_e2e*
+node_modules/
+/test-results/
+playwright-report/

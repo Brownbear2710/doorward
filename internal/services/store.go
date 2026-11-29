@@ -21,23 +21,24 @@ type Store struct {
 }
 
 // DefaultPath resolves services.json next to the executable. An empty result
-// means the store can serve defaults but cannot persist a replacement.
+// means the store can serve an empty list but cannot persist a replacement.
 func DefaultPath() string {
 	exe, err := os.Executable()
 	if err != nil {
-		log.Printf("locate executable: %v; using built-in services", err)
+		log.Printf("locate executable: %v; services.json is unavailable", err)
 		return ""
 	}
 	return filepath.Join(filepath.Dir(exe), "services.json")
 }
 
-// NewStore loads services.json once at startup. A broken or missing file falls
-// back to the built-in tiles so the dashboard always starts.
+// NewStore loads services.json once at startup. A missing file is a fresh
+// install and stays silent; a broken or invalid file is logged once. Both
+// start from an empty list, so every tile and proxy comes from the file.
 func NewStore(path string) *Store {
 	if path == "" {
 		path = DefaultPath()
 	}
-	store := &Store{path: path, list: Default()}
+	store := &Store{path: path, list: []Service{}}
 	if path == "" {
 		return store
 	}
@@ -47,7 +48,7 @@ func NewStore(path string) *Store {
 		return store
 	}
 	if err != nil {
-		log.Printf("%v; using built-in services", err)
+		log.Printf("%v; using an empty service list", err)
 		return store
 	}
 

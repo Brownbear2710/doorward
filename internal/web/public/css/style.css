@@ -178,7 +178,8 @@ body {
     text-transform: uppercase;
 }
 
-.editor input {
+.editor input[type="text"],
+.editor input[type="search"] {
     width: 100%;
     min-width: 0;
     padding: 10px 12px;
@@ -190,7 +191,8 @@ body {
     border-radius: 8px;
 }
 
-.editor input:focus {
+.editor input[type="text"]:focus,
+.editor input[type="search"]:focus {
     outline: none;
     border-color: #00adb5;
     box-shadow: 0 0 0 3px rgba(0, 173, 181, 0.18);
@@ -208,10 +210,96 @@ body {
     font-size: 0.78rem;
 }
 
-.editor-icon-row {
+.editor-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    color: #cfd8dc;
+    font-size: 0.82rem;
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+.editor-check input[type="checkbox"] {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    margin: 2px 0 0;
+    accent-color: #00adb5;
+    cursor: pointer;
+}
+
+.editor-check input[type="checkbox"]:focus-visible {
+    outline: 2px solid #00adb5;
+    outline-offset: 2px;
+}
+
+.editor-check input[type="checkbox"]:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.editor-icon-control {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.editor-icon-trigger {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+    padding: 8px 10px;
+    background-color: #121212;
+    color: #ffffff;
+    font: inherit;
+    text-align: left;
+    border: 1px solid #3a3a3a;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.editor-icon-trigger:hover {
+    border-color: #00adb5;
+}
+
+.editor-icon-trigger:focus-visible {
+    outline: none;
+    border-color: #00adb5;
+    box-shadow: 0 0 0 3px rgba(0, 173, 181, 0.18);
+}
+
+.editor-icon-trigger:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.editor-icon-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: #cfd8dc;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.editor-icon-chevron {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    margin-right: 4px;
+    border-right: 2px solid #8a9496;
+    border-bottom: 2px solid #8a9496;
+    transform: rotate(45deg) translateY(-2px);
+    transition: transform 0.15s ease;
+}
+
+.editor-icon-trigger[aria-expanded="true"] .editor-icon-chevron {
+    transform: rotate(225deg) translateY(-2px);
 }
 
 .editor-preview-icon {
@@ -226,6 +314,117 @@ body {
     font-size: 1.15rem;
     border: 1px solid #3a3a3a;
     border-radius: 8px;
+}
+
+.icon-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    padding: 12px;
+    background-color: #181818;
+    border: 1px solid #333333;
+    border-radius: 10px;
+}
+
+.icon-picker-label {
+    font-size: 0.72rem;
+}
+
+.icon-picker-list {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-height: 250px;
+    padding-right: 4px;
+    overflow-y: auto;
+}
+
+.icon-picker-group {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+    gap: 6px;
+}
+
+.icon-picker-group-title {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: #9fb3b5;
+    font-size: 0.72rem;
+    font-weight: bold;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.icon-option {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    min-height: 64px;
+    padding: 7px 4px;
+    background-color: #121212;
+    color: #cfd8dc;
+    font: inherit;
+    font-size: 0.68rem;
+    line-height: 1.15;
+    text-align: center;
+    border: 1px solid #3a3a3a;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.icon-option i {
+    color: #00adb5;
+    font-size: 1.1rem;
+}
+
+.icon-option-label {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.icon-option:hover {
+    border-color: #00adb5;
+    color: #ffffff;
+}
+
+.icon-option[aria-selected="true"] {
+    background-color: rgba(0, 173, 181, 0.16);
+    border-color: #00adb5;
+    color: #ffffff;
+}
+
+.icon-option:focus-visible {
+    outline: 2px solid #00adb5;
+    outline-offset: -2px;
+}
+
+.icon-picker-empty {
+    margin: 0;
+    padding: 6px 2px;
+    color: #8a9496;
+    font-size: 0.8rem;
+}
+
+/* The HTML toggles [hidden] directly, so it must beat the display rules above. */
+.icon-picker[hidden] {
+    display: none;
+}
+
+.icon-picker-group[hidden] {
+    display: none;
+}
+
+.icon-option[hidden] {
+    display: none;
+}
+
+.icon-picker-empty[hidden] {
+    display: none;
 }
 
 .editor-proxy {

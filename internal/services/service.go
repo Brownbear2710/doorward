@@ -21,21 +21,14 @@ type Service struct {
 	Icon   string `json:"icon"`
 	Proxy  string `json:"proxy,omitempty"`
 	Target string `json:"target,omitempty"`
-}
-
-// Default returns the built-in tiles used when no usable services.json exists,
-// so a fresh install still renders a useful dashboard.
-func Default() []Service {
-	return []Service{
-		{Name: "Router Admin", URL: "http://10.28.95.1", Icon: "fa-solid fa-wifi"},
-		{Name: "File Browser", URL: "/filebrowser", Icon: "fa-solid fa-folder"},
-		{Name: "ASCII Studio", URL: "/ascii/", Icon: "fa-solid fa-font"},
-	}
+	// Redirect 301s the bare proxy prefix to prefix + "/" instead of proxying it,
+	// for backends like Vite that only serve the subtree under a trailing slash.
+	Redirect bool `json:"redirect,omitempty"`
 }
 
 // LoadFile parses one services.json. An empty list is valid. Read errors are
 // returned unwrapped so callers can test errors.Is(err, fs.ErrNotExist) and
-// treat a missing file as "use the defaults" rather than a failure.
+// treat a missing file as an empty list rather than a failure.
 func LoadFile(path string) ([]Service, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -65,6 +58,11 @@ func Validate(services []Service) error {
 			strings.TrimSpace(service.URL) == "" ||
 			strings.TrimSpace(service.Icon) == "" {
 			return fmt.Errorf("service %d is missing name, url or icon", n)
+		}
+		// Check this before the empty-pair skip: a redirect with no proxy would
+		// otherwise be accepted and then silently do nothing.
+		if service.Redirect && service.Proxy == "" {
+			return fmt.Errorf("service %d: redirect requires proxy", n)
 		}
 		if service.Proxy == "" && service.Target == "" {
 			continue
@@ -138,10 +136,11 @@ func validProxySegment(segment string) bool {
 }
 
 // isReservedProxyRoot lists the prefixes the mux already owns, so a proxy
-// there would shadow the dashboard, its assets or a built-in backend.
+// there would shadow the dashboard or its assets. Backend prefixes such as
+// /filebrowser or /ascii are ordinary data-driven proxies now.
 func isReservedProxyRoot(segment string) bool {
 	switch segment {
-	case "api", "css", "js", "filebrowser", "ascii":
+	case "api", "css", "js":
 		return true
 	}
 	return false

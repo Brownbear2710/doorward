@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -98,18 +99,65 @@ type doorward struct {
 	base string
 }
 
+// seedService mirrors the JSON shape services.json stores. The harness writes
+// the deployment's three services before every start, so the routes under test
+// are exactly the data-driven ones a live install would load.
+type seedService struct {
+	Name     string `json:"name"`
+	URL      string `json:"url"`
+	Icon     string `json:"icon"`
+	Proxy    string `json:"proxy,omitempty"`
+	Target   string `json:"target,omitempty"`
+	Redirect bool   `json:"redirect,omitempty"`
+}
+
+// writeServicesSeed persists the three deployment services next to the binary,
+// with the in-process stubs as proxy targets. Each startDoorward call rewrites
+// it, so one test's edits never leak into the next test.
+func writeServicesSeed(t *testing.T, fb, ascii *stub) {
+	t.Helper()
+
+	seed := []seedService{
+		{Name: "Router Admin", URL: "http://10.28.95.1", Icon: "fa-solid fa-wifi"},
+		{
+			Name:   "File Browser",
+			URL:    "/filebrowser",
+			Icon:   "fa-solid fa-folder",
+			Proxy:  "/filebrowser",
+			Target: fb.URL(),
+		},
+		{
+			Name:     "ASCII Studio",
+			URL:      "/ascii/",
+			Icon:     "fa-solid fa-font",
+			Proxy:    "/ascii",
+			Target:   ascii.URL(),
+			Redirect: true,
+		},
+	}
+
+	data, err := json.MarshalIndent(seed, "", "  ")
+	if err != nil {
+		t.Fatalf("encode services seed: %v", err)
+	}
+	data = append(data, '\n')
+
+	path := servicesFile(t)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
 func startDoorward(t *testing.T, fb, ascii *stub) *doorward {
 	t.Helper()
 
 	port := freePort(t)
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 
+	writeServicesSeed(t, fb, ascii)
+
 	cmd := exec.Command(sharedBinary)
-	cmd.Env = append(os.Environ(),
-		"PORT="+strconv.Itoa(port),
-		"FILEBROWSER_URL="+fb.URL(),
-		"ASCII_URL="+ascii.URL(),
-	)
+	cmd.Env = append(os.Environ(), "PORT="+strconv.Itoa(port))
 	out := &syncBuffer{}
 	cmd.Stdout = out
 	cmd.Stderr = out

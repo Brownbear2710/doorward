@@ -16,7 +16,7 @@
     window.__doorwardDashboardLoaded = true;
 
     var apiURL = "/api/services";
-    var reservedPrefixes = ["api", "css", "js", "filebrowser", "ascii"];
+    var reservedPrefixes = ["api", "css", "js"];
 
     function serviceFromTile(tile) {
         return {
@@ -24,7 +24,8 @@
             url: tile.dataset.link || "",
             icon: tile.dataset.iconClass || "",
             proxy: tile.dataset.proxy || "",
-            target: tile.dataset.target || ""
+            target: tile.dataset.target || "",
+            redirect: tile.dataset.redirect === "true"
         };
     }
 
@@ -43,7 +44,8 @@
             a.url === b.url &&
             a.icon === b.icon &&
             (a.proxy || "") === (b.proxy || "") &&
-            (a.target || "") === (b.target || "");
+            (a.target || "") === (b.target || "") &&
+            Boolean(a.redirect) === Boolean(b.redirect);
     }
 
     function isUsableURL(value) {
@@ -67,7 +69,7 @@
             }
         }
         if (reservedPrefixes.indexOf(segments[0]) >= 0) {
-            return "Proxy prefix cannot start with /api, /css, /js, /filebrowser or /ascii.";
+            return "Proxy prefix cannot start with /api, /css or /js.";
         }
         return "";
     }
@@ -108,10 +110,13 @@
             return "URL must be absolute (https://host) or a path starting with /.";
         }
         if (!values.icon) {
-            return "Icon class is required, for example fa-solid fa-wifi.";
+            return "Choose an icon.";
         }
         if (values.proxy && !values.target) {
             return "Target origin is required when a proxy prefix is set.";
+        }
+        if (values.redirect && !values.proxy) {
+            return "Proxy prefix is required when redirect is enabled.";
         }
         if (values.target && !values.proxy) {
             return "Proxy prefix is required when a target origin is set.";
@@ -199,7 +204,14 @@
         var iconInput = document.getElementById("service-icon");
         var proxyInput = document.getElementById("service-proxy");
         var targetInput = document.getElementById("service-target");
+        var redirectInput = document.getElementById("service-redirect");
         var preview = document.getElementById("icon-preview");
+        var iconChoose = document.getElementById("service-icon-choose");
+        var iconName = document.getElementById("icon-name");
+        var iconPicker = document.getElementById("icon-picker");
+        var iconSearch = document.getElementById("icon-search");
+        var iconList = document.getElementById("icon-picker-list");
+        var iconEmpty = document.getElementById("icon-picker-empty");
         var statusLine = document.getElementById("editor-status");
         var saveButton = document.getElementById("service-save");
         var cancelButton = document.getElementById("service-cancel");
@@ -207,8 +219,9 @@
 
         // The script may be loaded on pages without the dashboard or editor.
         if (!grid || !dialog || !form || !title || !nameInput || !urlInput ||
-            !iconInput || !proxyInput || !targetInput || !preview || !statusLine ||
-            !saveButton || !cancelButton || !addButton) {
+            !iconInput || !proxyInput || !targetInput || !redirectInput || !preview || !iconChoose ||
+            !iconName || !iconPicker || !iconSearch || !iconList || !iconEmpty ||
+            !statusLine || !saveButton || !cancelButton || !addButton) {
             return;
         }
 
@@ -218,6 +231,193 @@
             ready: false,     // false while an edit is still loading its values
             busy: false       // a fetch or PUT is in flight
         };
+
+        var iconOptions = [];
+        var iconGroups = [];
+        var iconOptionsByClass = Object.create(null);
+
+        function iconClass(style, name) {
+            return "fa-" + style + " fa-" + name;
+        }
+
+        // Services may carry a class that is not in the curated catalogue; keep
+        // showing a readable label by naming it after its last fa-* token.
+        function iconLabel(className) {
+            if (!className) {
+                return "Choose an icon";
+            }
+            if (iconOptionsByClass[className]) {
+                return iconOptionsByClass[className].dataset.label;
+            }
+            var tokens = className.split(/\s+/);
+            for (var i = tokens.length - 1; i >= 0; i--) {
+                if (tokens[i].indexOf("fa-") !== 0) {
+                    continue;
+                }
+                var words = tokens[i].slice(3).split("-");
+                var label = "";
+                for (var j = 0; j < words.length; j++) {
+                    if (!words[j]) {
+                        continue;
+                    }
+                    if (label) {
+                        label += " ";
+                    }
+                    label += words[j].charAt(0).toUpperCase() + words[j].slice(1);
+                }
+                return label || "Icon";
+            }
+            return className;
+        }
+
+        function buildIconPicker() {
+            var groups = Array.isArray(window.DOORWARD_ICON_GROUPS)
+                ? window.DOORWARD_ICON_GROUPS
+                : [];
+            var fragment = document.createDocumentFragment();
+
+            for (var g = 0; g < groups.length; g++) {
+                var group = groups[g];
+                if (!group || !Array.isArray(group.icons)) {
+                    continue;
+                }
+                var groupEl = document.createElement("div");
+                groupEl.className = "icon-picker-group";
+                groupEl.setAttribute("role", "group");
+                var titleId = "icon-group-" + g;
+                groupEl.setAttribute("aria-labelledby", titleId);
+
+                var heading = document.createElement("p");
+                heading.className = "icon-picker-group-title";
+                heading.id = titleId;
+                heading.textContent = group.title || "Icons";
+                groupEl.appendChild(heading);
+
+                for (var i = 0; i < group.icons.length; i++) {
+                    var entry = group.icons[i];
+                    if (!Array.isArray(entry) || !entry[0]) {
+                        continue;
+                    }
+                    var name = String(entry[0]);
+                    var label = String(entry[1] || name);
+                    var keywords = String(entry[2] || "");
+                    var fullClass = iconClass(group.style, name);
+
+                    var option = document.createElement("button");
+                    option.type = "button";
+                    option.className = "icon-option";
+                    option.setAttribute("role", "option");
+                    option.setAttribute("aria-selected", "false");
+                    // One Tab stop (the search field); arrows move focus here.
+                    option.tabIndex = -1;
+                    option.dataset.icon = fullClass;
+                    option.dataset.label = label;
+                    option.dataset.search = (name + " " + label + " " + keywords).toLowerCase();
+                    option.title = label;
+
+                    var glyph = document.createElement("i");
+                    glyph.className = fullClass;
+                    glyph.setAttribute("aria-hidden", "true");
+                    var text = document.createElement("span");
+                    text.className = "icon-option-label";
+                    text.textContent = label;
+                    option.appendChild(glyph);
+                    option.appendChild(text);
+
+                    groupEl.appendChild(option);
+                    iconOptions.push(option);
+                    if (!Object.prototype.hasOwnProperty.call(iconOptionsByClass, fullClass)) {
+                        iconOptionsByClass[fullClass] = option;
+                    }
+                }
+
+                iconGroups.push(groupEl);
+                fragment.appendChild(groupEl);
+            }
+
+            iconList.appendChild(fragment);
+        }
+
+        function filterIconOptions(query) {
+            var terms = String(query || "").toLowerCase().split(/\s+/);
+            var visible = 0;
+
+            for (var g = 0; g < iconGroups.length; g++) {
+                var groupEl = iconGroups[g];
+                var groupVisible = false;
+                var options = groupEl.querySelectorAll(".icon-option");
+                for (var i = 0; i < options.length; i++) {
+                    var option = options[i];
+                    var matches = true;
+                    for (var t = 0; t < terms.length; t++) {
+                        if (terms[t] && option.dataset.search.indexOf(terms[t]) < 0) {
+                            matches = false;
+                            break;
+                        }
+                    }
+                    option.hidden = !matches;
+                    if (matches) {
+                        groupVisible = true;
+                        visible++;
+                    }
+                }
+                groupEl.hidden = !groupVisible;
+            }
+
+            iconEmpty.hidden = visible > 0;
+        }
+
+        function visibleIconOptions() {
+            var visible = [];
+            for (var i = 0; i < iconOptions.length; i++) {
+                if (!iconOptions[i].hidden) {
+                    visible.push(iconOptions[i]);
+                }
+            }
+            return visible;
+        }
+
+        function markSelectedOption(selected) {
+            for (var i = 0; i < iconOptions.length; i++) {
+                iconOptions[i].setAttribute("aria-selected", iconOptions[i] === selected ? "true" : "false");
+            }
+        }
+
+        function currentIconOption() {
+            return iconOptionsByClass[iconInput.value.trim()] || null;
+        }
+
+        function closePicker(focusTrigger) {
+            iconPicker.hidden = true;
+            iconChoose.setAttribute("aria-expanded", "false");
+            if (focusTrigger) {
+                iconChoose.focus();
+            }
+        }
+
+        function openPicker() {
+            if (state.busy) {
+                return;
+            }
+            iconSearch.value = "";
+            filterIconOptions("");
+            var selected = currentIconOption();
+            markSelectedOption(selected);
+
+            iconPicker.hidden = false;
+            iconChoose.setAttribute("aria-expanded", "true");
+            iconSearch.focus();
+            if (selected && typeof selected.scrollIntoView === "function") {
+                selected.scrollIntoView({ block: "nearest" });
+            }
+        }
+
+        function chooseIcon(option) {
+            iconInput.value = option.dataset.icon || "";
+            markSelectedOption(option);
+            updatePreview();
+            closePicker(true);
+        }
 
         function setStatus(text, tone) {
             statusLine.textContent = text || "";
@@ -232,6 +432,10 @@
             state.busy = busy;
             dialog.classList.toggle("is-busy", busy);
             addButton.disabled = busy;
+            iconChoose.disabled = busy;
+            if (busy) {
+                closePicker();
+            }
             var actions = grid.querySelectorAll("button[data-action]");
             for (var i = 0; i < actions.length; i++) {
                 actions[i].disabled = busy;
@@ -245,6 +449,7 @@
         function updatePreview() {
             var icon = iconInput.value.trim();
             preview.className = icon ? "editor-preview-icon " + icon : "editor-preview-icon";
+            iconName.textContent = iconLabel(icon);
         }
 
         // A blank URL is only valid when the prefix supplies the default, so
@@ -253,13 +458,24 @@
             urlInput.required = proxyInput.value.trim() === "";
         }
 
+        // The redirect only makes sense with a proxy prefix, so keep the
+        // checkbox disabled and unchecked until one is present.
+        function syncRedirect() {
+            var hasProxy = proxyInput.value.trim() !== "";
+            redirectInput.disabled = !hasProxy;
+            if (!hasProxy) {
+                redirectInput.checked = false;
+            }
+        }
+
         function readFields() {
             var values = {
                 name: nameInput.value.trim(),
                 url: urlInput.value.trim(),
                 icon: iconInput.value.trim(),
                 proxy: proxyInput.value.trim(),
-                target: targetInput.value.trim()
+                target: targetInput.value.trim(),
+                redirect: redirectInput.checked
             };
             // A proxy prefix is a usable dashboard URL on its own.
             if (!values.url && values.proxy) {
@@ -275,11 +491,15 @@
             if (values.proxy && values.target) {
                 service.proxy = values.proxy;
                 service.target = values.target;
+                if (values.redirect) {
+                    service.redirect = true;
+                }
             }
             return service;
         }
 
         function openEditor(mode, service) {
+            closePicker();
             state.mode = mode;
             state.editTarget = null;
             state.ready = mode === "add";
@@ -290,8 +510,10 @@
             iconInput.value = (service && service.icon) || "";
             proxyInput.value = (service && service.proxy) || "";
             targetInput.value = (service && service.target) || "";
+            redirectInput.checked = Boolean(service && service.redirect);
             updatePreview();
             syncURLRequired();
+            syncRedirect();
             setStatus("", "info");
 
             if (typeof dialog.showModal === "function") {
@@ -319,8 +541,13 @@
             state.ready = false;
             state.busy = false;
             setStatus("", "info");
+            closePicker();
             preview.className = "editor-preview-icon";
+            iconName.textContent = "Choose an icon";
             addButton.disabled = false;
+            iconChoose.disabled = false;
+            redirectInput.checked = false;
+            redirectInput.disabled = true;
             var actions = grid.querySelectorAll("button[data-action]");
             for (var i = 0; i < actions.length; i++) {
                 actions[i].disabled = false;
@@ -345,9 +572,11 @@
                 iconInput.value = service.icon || "";
                 proxyInput.value = service.proxy || "";
                 targetInput.value = service.target || "";
+                redirectInput.checked = Boolean(service.redirect);
                 state.ready = true;
                 updatePreview();
                 syncURLRequired();
+                syncRedirect();
                 setStatus("", "info");
             } catch (err) {
                 state.ready = false;
@@ -460,8 +689,107 @@
             }
         });
 
+        buildIconPicker();
+
+        iconChoose.addEventListener("click", function () {
+            if (state.busy) {
+                return;
+            }
+            if (iconPicker.hidden) {
+                openPicker();
+            } else {
+                closePicker(true);
+            }
+        });
+
+        iconSearch.addEventListener("input", function () {
+            filterIconOptions(iconSearch.value);
+        });
+
+        iconSearch.addEventListener("keydown", function (event) {
+            if (event.key === "Enter") {
+                // Keep Enter in the search field from submitting the form.
+                event.preventDefault();
+                var visible = visibleIconOptions();
+                if (visible.length) {
+                    chooseIcon(visible[0]);
+                }
+            } else if (event.key === "ArrowDown") {
+                event.preventDefault();
+                var visible = visibleIconOptions();
+                if (visible.length) {
+                    visible[0].focus();
+                }
+            }
+        });
+
+        iconList.addEventListener("click", function (event) {
+            var option = event.target && event.target.closest
+                ? event.target.closest('[role="option"]')
+                : null;
+            if (!option || !iconList.contains(option) || state.busy) {
+                return;
+            }
+            event.preventDefault();
+            chooseIcon(option);
+        });
+
+        iconList.addEventListener("keydown", function (event) {
+            var option = event.target && event.target.closest
+                ? event.target.closest('[role="option"]')
+                : null;
+            if (!option || !iconList.contains(option)) {
+                return;
+            }
+
+            var options = visibleIconOptions();
+            if (!options.length) {
+                return;
+            }
+            var index = options.indexOf(option);
+            if (index < 0) {
+                index = 0;
+            }
+
+            var nextIndex = -1;
+            if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+                nextIndex = (index + 1) % options.length;
+            } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+                nextIndex = (index - 1 + options.length) % options.length;
+            } else if (event.key === "Home") {
+                nextIndex = 0;
+            } else if (event.key === "End") {
+                nextIndex = options.length - 1;
+            } else if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                chooseIcon(option);
+                return;
+            }
+
+            if (nextIndex >= 0) {
+                event.preventDefault();
+                options[nextIndex].focus();
+            }
+        });
+
+        // Capture Escape before the dialog's native close request so the panel
+        // closes first and the dialog stays open.
+        dialog.addEventListener("keydown", function (event) {
+            if (event.key !== "Escape" || iconPicker.hidden) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            closePicker(true);
+        }, true);
+
         // Escape must not abandon an in-flight PUT; wait for the result.
         dialog.addEventListener("cancel", function (event) {
+            if (!iconPicker.hidden) {
+                event.preventDefault();
+                closePicker(true);
+                return;
+            }
             if (state.busy) {
                 event.preventDefault();
             }
@@ -470,8 +798,13 @@
         dialog.addEventListener("close", resetEditor);
         form.addEventListener("submit", onSubmit);
         iconInput.addEventListener("input", updatePreview);
-        proxyInput.addEventListener("input", syncURLRequired);
+        proxyInput.addEventListener("input", function () {
+            syncURLRequired();
+            syncRedirect();
+        });
 
+        // The dialog starts closed with no prefix, so the redirect cannot apply.
+        syncRedirect();
         updateSaveEnabled();
         setStatus("", "info");
     }

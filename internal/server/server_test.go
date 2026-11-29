@@ -23,6 +23,11 @@ import (
 
 func mustServer(t *testing.T, cfg config.Config) http.Handler {
 	t.Helper()
+	// Never read the repo's live services.json: an empty path means an absent
+	// temp file, which is the same empty list NewStore gives a fresh install.
+	if cfg.ServicesPath == "" {
+		cfg.ServicesPath = tempServicesPath(t)
+	}
 	handler, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -52,10 +57,30 @@ func tempServicesPath(t *testing.T) string {
 	return filepath.Join(t.TempDir(), "services.json")
 }
 
-// builtinServices is the list a fresh dashboard starts with; it is the
-// assertion baseline for the API and persistence tests.
-func builtinServices() []services.Service {
-	return services.Default()
+// defaultServices mirrors the deployed list: one plain tile plus the two
+// formerly hardcoded proxies. ASCII keeps its bare-prefix redirect.
+func defaultServices() []services.Service {
+	return []services.Service{
+		{Name: "Router Admin", URL: "http://10.28.95.1", Icon: "fa-solid fa-wifi"},
+		{Name: "File Browser", URL: "/filebrowser", Icon: "fa-solid fa-folder", Proxy: "/filebrowser", Target: "http://127.0.0.1:2711"},
+		{Name: "ASCII Studio", URL: "/ascii/", Icon: "fa-solid fa-font", Proxy: "/ascii", Target: "http://127.0.0.1:2710", Redirect: true},
+	}
+}
+
+// seedServices writes list to a temp services.json and returns the config that
+// points at it, so startup reads the same file a real deployment would.
+func seedServices(t *testing.T, list []services.Service) config.Config {
+	t.Helper()
+	path := tempServicesPath(t)
+	data, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal services: %v", err)
+	}
+	data = append(data, '\n')
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("seed %s: %v", path, err)
+	}
+	return config.Config{ServicesPath: path}
 }
 
 func mustJSON(t *testing.T, list []services.Service) string {
@@ -89,7 +114,7 @@ func assertServicesEqual(t *testing.T, got, want []services.Service) {
 }
 
 func TestDashboard(t *testing.T) {
-	recorder := serve(t, mustServer(t, config.Config{}), http.MethodGet, "/")
+	recorder := serve(t, mustServer(t, seedServices(t, defaultServices())), http.MethodGet, "/")
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("GET / status = %d, want %d", recorder.Code, http.StatusOK)
@@ -109,6 +134,9 @@ func TestDashboard(t *testing.T) {
 		"fa-solid fa-wifi",
 		"fa-solid fa-folder",
 		"fa-solid fa-font",
+		"service-icon-choose",
+		"icon-picker",
+		"/js/icons.js",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard body is missing %q", want)
@@ -116,8 +144,22 @@ func TestDashboard(t *testing.T) {
 	}
 }
 
+func TestNewWithMissingServicesFileServesEmptyDashboard(t *testing.T) {
+	handler := mustServer(t, config.Config{})
+
+	recorder := serve(t, handler, http.MethodGet, "/")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	// The add tile is a button; every service tile is an <a class="btn">. With
+	// no services.json there must be none.
+	if body := recorder.Body.String(); strings.Contains(body, `class="btn"`) {
+		t.Error("empty dashboard rendered a service tile")
+	}
+}
+
 func TestASCIIBarePathRedirect(t *testing.T) {
-	recorder := serve(t, mustServer(t, config.Config{}), http.MethodGet, "/ascii?x=1")
+	recorder := serve(t, mustServer(t, seedServices(t, defaultServices())), http.MethodGet, "/ascii?x=1")
 
 	if recorder.Code != http.StatusMovedPermanently {
 		t.Fatalf("GET /ascii?x=1 status = %d, want %d", recorder.Code, http.StatusMovedPermanently)
@@ -136,7 +178,11 @@ func TestASCIIProxyPreservesPathAndHost(t *testing.T) {
 	}))
 	defer backend.Close()
 
-	recorder := serve(t, mustServer(t, config.Config{ASCIIURL: backend.URL}), http.MethodGet, "/ascii/src/main.tsx")
+	cfg := seedServices(t, []services.Service{{
+		Name: "ASCII Studio", URL: "/ascii/", Icon: "fa-solid fa-font",
+		Proxy: "/ascii", Target: backend.URL, Redirect: true,
+	}})
+	recorder := serve(t, mustServer(t, cfg), http.MethodGet, "/ascii/src/main.tsx")
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
@@ -160,7 +206,11 @@ func TestFileBrowserProxyPreservesPath(t *testing.T) {
 	}))
 	defer backend.Close()
 
-	recorder := serve(t, mustServer(t, config.Config{FileBrowserURL: backend.URL}), http.MethodGet, "/filebrowser/public/x.js")
+	cfg := seedServices(t, []services.Service{{
+		Name: "File Browser", URL: "/filebrowser", Icon: "fa-solid fa-folder",
+		Proxy: "/filebrowser", Target: backend.URL,
+	}})
+	recorder := serve(t, mustServer(t, cfg), http.MethodGet, "/filebrowser/public/x.js")
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
@@ -178,7 +228,11 @@ func TestFileBrowserBarePathIsProxied(t *testing.T) {
 	}))
 	defer backend.Close()
 
-	recorder := serve(t, mustServer(t, config.Config{FileBrowserURL: backend.URL}), http.MethodGet, "/filebrowser")
+	cfg := seedServices(t, []services.Service{{
+		Name: "File Browser", URL: "/filebrowser", Icon: "fa-solid fa-folder",
+		Proxy: "/filebrowser", Target: backend.URL,
+	}})
+	recorder := serve(t, mustServer(t, cfg), http.MethodGet, "/filebrowser")
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
@@ -235,31 +289,6 @@ func TestStaticPathTraversalIsRejected(t *testing.T) {
 	}
 }
 
-func TestNewRejectsInvalidProxyURLs(t *testing.T) {
-	tests := []struct {
-		name    string
-		cfg     config.Config
-		wantEnv string
-	}{
-		{"file browser not a URL", config.Config{FileBrowserURL: "127.0.0.1:2711"}, "FILEBROWSER_URL"},
-		{"file browser unparsable", config.Config{FileBrowserURL: "http://%zz"}, "FILEBROWSER_URL"},
-		{"ascii unsupported scheme", config.Config{ASCIIURL: "ftp://127.0.0.1:2710"}, "ASCII_URL"},
-		{"ascii missing host", config.Config{ASCIIURL: "http://"}, "ASCII_URL"},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			_, err := New(test.cfg)
-			if err == nil {
-				t.Fatal("New accepted an invalid proxy target")
-			}
-			if !strings.Contains(err.Error(), test.wantEnv) {
-				t.Errorf("error %q does not name %s", err, test.wantEnv)
-			}
-		})
-	}
-}
-
 func TestWebSocketUpgradePassesThroughLogger(t *testing.T) {
 	release := make(chan struct{})
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +306,11 @@ func TestWebSocketUpgradePassesThroughLogger(t *testing.T) {
 	defer backend.Close()
 	defer close(release)
 
-	proxyServer := httptest.NewServer(WithLogging(mustServer(t, config.Config{ASCIIURL: backend.URL})))
+	cfg := seedServices(t, []services.Service{{
+		Name: "ASCII Studio", URL: "/ascii/", Icon: "fa-solid fa-font",
+		Proxy: "/ascii", Target: backend.URL, Redirect: true,
+	}})
+	proxyServer := httptest.NewServer(WithLogging(mustServer(t, cfg)))
 	defer proxyServer.Close()
 
 	conn, err := net.Dial("tcp", strings.TrimPrefix(proxyServer.URL, "http://"))
@@ -303,8 +336,19 @@ func TestWebSocketUpgradePassesThroughLogger(t *testing.T) {
 }
 
 func TestServicesAPIList(t *testing.T) {
-	t.Run("built-in tiles", func(t *testing.T) {
+	t.Run("empty when no file", func(t *testing.T) {
 		recorder := serve(t, mustServer(t, config.Config{ServicesPath: tempServicesPath(t)}), http.MethodGet, "/api/services")
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("GET /api/services status = %d, want %d", recorder.Code, http.StatusOK)
+		}
+		if got := recorder.Body.String(); got != "[]" {
+			t.Errorf("body = %q, want %q", got, "[]")
+		}
+	})
+
+	t.Run("seeded list", func(t *testing.T) {
+		recorder := serve(t, mustServer(t, seedServices(t, defaultServices())), http.MethodGet, "/api/services")
 
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("GET /api/services status = %d, want %d", recorder.Code, http.StatusOK)
@@ -312,7 +356,8 @@ func TestServicesAPIList(t *testing.T) {
 		if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
 			t.Errorf("Content-Type = %q, want application/json", got)
 		}
-		assertServicesEqual(t, decodeServiceList(t, recorder), builtinServices())
+		// The full list includes ASCII's Redirect, which must survive decoding.
+		assertServicesEqual(t, decodeServiceList(t, recorder), defaultServices())
 	})
 
 	t.Run("empty list is not null", func(t *testing.T) {
@@ -381,6 +426,98 @@ func TestServicesAPIPutAddsProxiedService(t *testing.T) {
 	}
 }
 
+func TestServicesAPIPutAddsRedirectedService(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "path=%s query=%s host=%s", r.URL.Path, r.URL.RawQuery, r.Host)
+	}))
+	defer backend.Close()
+
+	path := tempServicesPath(t)
+	handler := mustServer(t, config.Config{ServicesPath: path})
+
+	demo := services.Service{
+		Name: "Demo", URL: "/demo/", Icon: "fa-solid fa-flask",
+		Proxy: "/demo", Target: backend.URL, Redirect: true,
+	}
+	recorder := serveJSON(t, handler, http.MethodPut, "/api/services", mustJSON(t, []services.Service{demo}))
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("PUT /api/services status = %d, want %d; body %q", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	assertServicesEqual(t, decodeServiceList(t, recorder), []services.Service{demo})
+
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s after PUT: %v", path, err)
+	}
+	if !strings.Contains(string(saved), `"redirect": true`) {
+		t.Errorf("saved services.json is missing \"redirect\": true:\n%s", saved)
+	}
+
+	recorder = serve(t, handler, http.MethodGet, "/demo?x=1")
+	if recorder.Code != http.StatusMovedPermanently {
+		t.Fatalf("GET /demo?x=1 status = %d, want %d", recorder.Code, http.StatusMovedPermanently)
+	}
+	if got, want := recorder.Header().Get("Location"), "/demo/?x=1"; got != want {
+		t.Errorf("Location = %q, want %q", got, want)
+	}
+
+	// The subtree still proxies unchanged with its query and rewritten Host.
+	recorder = serve(t, handler, http.MethodGet, "/demo/x?q=1")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /demo/x?q=1 status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if got, want := recorder.Body.String(), "path=/demo/x query=q=1 host="+strings.TrimPrefix(backend.URL, "http://"); got != want {
+		t.Errorf("proxied body = %q, want %q", got, want)
+	}
+}
+
+func TestServicesAPIAcceptsFormerBuiltinPrefixes(t *testing.T) {
+	fileBrowser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "filebrowser path=%s", r.URL.Path)
+	}))
+	defer fileBrowser.Close()
+	ascii := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "ascii path=%s", r.URL.Path)
+	}))
+	defer ascii.Close()
+
+	handler := mustServer(t, config.Config{ServicesPath: tempServicesPath(t)})
+	list := []services.Service{
+		{Name: "File Browser", URL: "/filebrowser", Icon: "fa-solid fa-folder", Proxy: "/filebrowser", Target: fileBrowser.URL},
+		{Name: "ASCII Studio", URL: "/ascii/", Icon: "fa-solid fa-font", Proxy: "/ascii", Target: ascii.URL, Redirect: true},
+	}
+	recorder := serveJSON(t, handler, http.MethodPut, "/api/services", mustJSON(t, list))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("PUT /api/services status = %d, want %d; body %q", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	assertServicesEqual(t, decodeServiceList(t, recorder), list)
+
+	recorder = serve(t, handler, http.MethodGet, "/filebrowser/x")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /filebrowser/x status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if got, want := recorder.Body.String(), "filebrowser path=/filebrowser/x"; got != want {
+		t.Errorf("filebrowser body = %q, want %q", got, want)
+	}
+
+	recorder = serve(t, handler, http.MethodGet, "/ascii/x")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /ascii/x status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if got, want := recorder.Body.String(), "ascii path=/ascii/x"; got != want {
+		t.Errorf("ascii body = %q, want %q", got, want)
+	}
+
+	recorder = serve(t, handler, http.MethodGet, "/ascii?q=1")
+	if recorder.Code != http.StatusMovedPermanently {
+		t.Fatalf("GET /ascii?q=1 status = %d, want %d", recorder.Code, http.StatusMovedPermanently)
+	}
+	if got, want := recorder.Header().Get("Location"), "/ascii/?q=1"; got != want {
+		t.Errorf("Location = %q, want %q", got, want)
+	}
+}
+
 func TestServicesAPIPutHotSwapsRoutes(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "demo backend")
@@ -395,9 +532,9 @@ func TestServicesAPIPutHotSwapsRoutes(t *testing.T) {
 		t.Fatalf("GET /demo/ before PUT status = %d, want %d", code, http.StatusNotFound)
 	}
 
-	withDemo := append(builtinServices(), services.Service{
+	withDemo := []services.Service{{
 		Name: "Demo", URL: "/demo/", Icon: "fa-solid fa-flask", Proxy: "/demo", Target: backend.URL,
-	})
+	}}
 	if recorder := serveJSON(t, handler, http.MethodPut, "/api/services", mustJSON(t, withDemo)); recorder.Code != http.StatusOK {
 		t.Fatalf("PUT with /demo status = %d, want %d; body %q", recorder.Code, http.StatusOK, recorder.Body.String())
 	}
@@ -410,7 +547,7 @@ func TestServicesAPIPutHotSwapsRoutes(t *testing.T) {
 		t.Error("dashboard after PUT is missing the /demo/ tile")
 	}
 
-	if recorder := serveJSON(t, handler, http.MethodPut, "/api/services", mustJSON(t, builtinServices())); recorder.Code != http.StatusOK {
+	if recorder := serveJSON(t, handler, http.MethodPut, "/api/services", mustJSON(t, []services.Service{})); recorder.Code != http.StatusOK {
 		t.Fatalf("PUT without /demo status = %d, want %d; body %q", recorder.Code, http.StatusOK, recorder.Body.String())
 	}
 
@@ -421,8 +558,8 @@ func TestServicesAPIPutHotSwapsRoutes(t *testing.T) {
 	if strings.Contains(page, `href="/demo/"`) {
 		t.Error("dashboard after removal still shows the /demo/ tile")
 	}
-	if !strings.Contains(page, `href="/ascii/"`) {
-		t.Error("dashboard after removal no longer shows the other tiles")
+	if strings.Contains(page, `class="btn"`) {
+		t.Error("dashboard after removal still shows a service tile")
 	}
 }
 
@@ -464,6 +601,7 @@ func TestServicesAPIRejectsInvalidLists(t *testing.T) {
 		{"missing icon", `[{"name":"A","url":"/a"}]`, "missing name"},
 		{"proxy without target", `[{"name":"A","url":"/a","icon":"i","proxy":"/demo"}]`, "proxy requires target"},
 		{"target without proxy", `[{"name":"A","url":"/a","icon":"i","target":"http://127.0.0.1:3000"}]`, "target requires proxy"},
+		{"redirect without proxy", `[{"name":"A","url":"/a","icon":"i","redirect":true}]`, "redirect requires proxy"},
 		{
 			"prefix without leading slash",
 			`[{"name":"A","url":"/a","icon":"i","proxy":"demo","target":"http://127.0.0.1:3000"}]`,
@@ -517,7 +655,9 @@ func TestServicesAPIRejectsInvalidLists(t *testing.T) {
 			if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("services.json exists after a rejected PUT (stat err = %v)", err)
 			}
-			assertServicesEqual(t, decodeServiceList(t, serve(t, handler, http.MethodGet, "/api/services")), builtinServices())
+			// The store started from an absent file, so a rejected PUT must leave
+			// it empty rather than falling back to any built-in list.
+			assertServicesEqual(t, decodeServiceList(t, serve(t, handler, http.MethodGet, "/api/services")), []services.Service{})
 		})
 	}
 
@@ -564,7 +704,8 @@ func TestServicesAPIWriteFailureKeepsList(t *testing.T) {
 	if body := recorder.Body.String(); !strings.Contains(body, "could not save services") {
 		t.Errorf("body = %q, want it to contain %q", body, "could not save services")
 	}
-	assertServicesEqual(t, decodeServiceList(t, serve(t, handler, http.MethodGet, "/api/services")), builtinServices())
+	// Startup could not read the directory either, so the live list stays empty.
+	assertServicesEqual(t, decodeServiceList(t, serve(t, handler, http.MethodGet, "/api/services")), []services.Service{})
 }
 
 func TestServicesAPIMethodNotAllowed(t *testing.T) {

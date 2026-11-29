@@ -14,7 +14,11 @@ dependency-free, and make behaviour changes easy to review.
   `go.mod`.
 - **Keep the old Express front door's public behaviour** unless the pull request
   explicitly proposes a change. The routes, redirect and status codes are part
-  of the contract.
+  of the contract. The proxy routes are data now: the live deployment's
+  `services.json` lists the File Browser and ASCII Studio tiles with their
+  `proxy` and `target`, and `redirect: true` on ASCII reproduces the bare
+  `/ascii` redirect. A fresh install has no `services.json` and starts with an
+  empty list; there are no built-in tiles or proxy routes in the binary.
 - **No secrets and no machine-specific paths in committed code.** Local tiles
   belong in the gitignored `services.json`.
 
@@ -42,9 +46,11 @@ commands plus the build.
   expected output. One clear test is better than a clever table that hides the
   scenario.
 - Every route, redirect, fallback, proxy-header change, or service-list change
-  needs a test. `GET` and `PUT /api/services` and every dynamic `<proxy>` prefix
-  are routes in their own right. WebSocket or streaming changes must keep the raw
-  `101` upgrade test passing.
+  needs a test. `GET` and `PUT /api/services` and every `<proxy>` prefix are
+  routes in their own right. A `redirect: true` service needs coverage for the
+  bare-prefix `301` with its query, the subtree proxy, and the flag surviving an
+  edit round trip. WebSocket or streaming changes must keep the raw `101`
+  upgrade test passing.
 - E2E tests are for browser behaviour that `httptest` cannot see: navigation,
   rendered pages, and real WebSocket upgrades. Do not duplicate every unit test
   there.
@@ -79,25 +85,27 @@ commands plus the build.
   embedded filesystem setup may panic at init because a broken build should fail
   immediately.
 - **Fail fast at startup.** `run` returns configuration and setup errors, and
-  `main` logs them and exits non-zero. An invalid `FILEBROWSER_URL` or
-  `ASCII_URL` must be caught before the listener starts, not turned into a `502`
-  on every request.
+  `main` logs them and exits non-zero. An invalid service list must be rejected
+  by `services.Validate` before a route is registered or a `PUT` swaps the list
+  in, not turned into a `502` on every request.
 - **`services.json` is the exception.** It is optional runtime data, so a
-  missing, unreadable or malformed file falls back to the built-in tiles. A
-  missing file is silent; the other failures log one line. The dashboard must
-  still start.
+  missing, unreadable or malformed file starts with an empty list. A missing
+  file is silent; the other failures log one line. The dashboard must still
+  start.
 - **At runtime, a dead backend is `502 bad gateway`.** Log the method, URI and
   underlying error once; do not retry in a loop and do not take down the server.
 - Do not log request bodies, credentials, cookies, or tokens.
 
 ## HTTP rules
 
-- **Preserve the path for both proxies.** Vite is built with `base: "/ascii/"`
-  and FileBrowser is configured with `baseURL: "/filebrowser"`. Their HTML
-  contains absolute asset URLs with those prefixes, so `StripPrefix` makes Vite
-  return `404` for every module and FileBrowser lose its assets. Forward the path
-  and query unchanged. The bare `/ascii` → `/ascii/` redirect is the only special
-  case, and it must stay registered alongside the `/ascii/` proxy.
+- **Preserve the path for every proxy service.** Vite is built with
+  `base: "/ascii/"` and FileBrowser is configured with `baseURL: "/filebrowser"`.
+  Their HTML contains absolute asset URLs with those prefixes, so `StripPrefix`
+  makes Vite return `404` for every module and FileBrowser lose its assets.
+  Forward the path and query unchanged. A service with `redirect: true` also
+  registers the bare-prefix `301` to `prefix + "/"` alongside its subtree proxy;
+  that is how `/ascii` → `/ascii/` stays working. The redirect is data-driven,
+  must keep the query string when present, and must be tested.
 - **Rewrite `Host` to the backend.** This is the equivalent of
   `http-proxy-middleware`'s `changeOrigin` and keeps backends from generating
   URLs with the wrong authority.
@@ -118,13 +126,18 @@ commands plus the build.
 ## Service list and API
 
 - **Validate in one place.** `services.Validate` in `internal/services/service.go`
-  is the only gate for a tile list, including every proxy prefix and target. The
-  dashboard's checks are a convenience; the server is the authority, so do not
-  reimplement the rules in a handler.
+  is the only gate for a tile list, including every proxy prefix, target and
+  `redirect` flag. The dashboard's checks are a convenience; the server is the
+  authority, so do not reimplement the rules in a handler.
 - **Validate before the mux.** A newly added proxy prefix must pass validation
-  before it reaches `http.ServeMux`. Reject a prefix that shadows `/api`,
-  `/css`, `/js`, `/filebrowser` or `/ascii`, or that fails the segment rules,
-  with `400`; never register it and hope ServeMux copes.
+  before it reaches `http.ServeMux`. Only `api`, `css` and `js` are reserved
+  first segments; reject a prefix that shadows one of them, a `redirect` without
+  a `proxy`, or a prefix or target that breaks the validation rules, with `400`;
+  never register it and hope ServeMux copes.
+- **Register the prefix both ways.** A normal proxy service registers
+  `<prefix>` and `<prefix>/`, both forwarding the path unchanged. A
+  `redirect: true` service registers `GET <prefix>` as a `301` to `<prefix>/`
+  and `<prefix>/` as the proxy, so the bare form never reaches the backend.
 - **Write atomically and swap last.** `Store.Replace` in
   `internal/services/store.go` validates, writes a sibling temp file with mode
   `0644`, renames it over `services.json`, and only then swaps the in-memory
@@ -169,8 +182,8 @@ doorward listening on http://localhost:80
 
 - One request line per request, after the response so the status is real.
 - One line for a proxy failure, with method, URI and error.
-- One line when `services.json` loads or a broken file falls back; a missing
-  file is silent.
+- One line when `services.json` loads or a broken file starts an empty list; a
+  missing file is silent.
 - No custom logging framework, no log levels, no request bodies, no secrets.
   The default logger flags are fine; the supervisor can add timestamps.
 
@@ -181,7 +194,7 @@ Use `area: imperative summary`, lowercase after the colon, no trailing period:
 ```text
 proxy: preserve the /ascii prefix
 routes: keep the query on the bare /ascii redirect
-config: reject unsupported proxy schemes at startup
+services: reject unsupported proxy schemes
 docs: document the Windows firewall rule
 ci: run e2e after build-test
 ```

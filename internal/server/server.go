@@ -1,6 +1,6 @@
 // Package server exposes the dashboard over HTTP: the live service list, the
-// built-in proxies and the embedded assets. It is the only package that knows
-// about routing, so config and services stay transport-agnostic.
+// data-driven proxies and the embedded assets. It is the only package that
+// knows about routing, so config and services stay transport-agnostic.
 package server
 
 import (
@@ -17,32 +17,21 @@ import (
 	"github.com/Brownbear2710/doorward/internal/web"
 )
 
-// Server is the live handler. The dashboard and the built-in proxies never
-// change, but the service list can be replaced at runtime, so the mux that
-// routes service prefixes lives behind a mutex and is swapped as a whole.
+// Server is the live handler. The dashboard and static assets never change,
+// but the service list can be replaced at runtime, so the mux that routes
+// service prefixes lives behind a mutex and is swapped as a whole.
 type Server struct {
-	store       *services.Store
-	fileBrowser http.Handler
-	ascii       http.Handler
+	store *services.Store
 
 	applyMu sync.Mutex
 	mu      sync.RWMutex
 	handler http.Handler
 }
 
-// New wires the dashboard, both proxies and the embedded assets. It returns an
-// error when a proxy target is unusable so startup can fail fast.
+// New loads the service list and builds the mux from it; stored targets are
+// validated by the store before they reach build.
 func New(cfg config.Config) (*Server, error) {
-	fileBrowserTarget, asciiTarget, err := cfg.ProxyTargets()
-	if err != nil {
-		return nil, err
-	}
-
-	s := &Server{
-		store:       services.NewStore(cfg.ServicesPath),
-		fileBrowser: proxy.New(fileBrowserTarget),
-		ascii:       proxy.New(asciiTarget),
-	}
+	s := &Server{store: services.NewStore(cfg.ServicesPath)}
 	handler, err := s.build(s.store.List())
 	if err != nil {
 		return nil, err
@@ -65,17 +54,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) build(list []services.Service) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.dashboard)
-
-	// File Browser uses both the bare path and the subtree; Express's
-	// app.use('/filebrowser') proxied both, so keep that behaviour.
-	mux.Handle("/filebrowser", s.fileBrowser)
-	mux.Handle("/filebrowser/", s.fileBrowser)
-
-	// Vite is built with base "/ascii/", so the prefix must reach it unchanged.
-	// A subtree pattern does that; wrapping the proxy in StripPrefix would not.
-	mux.Handle("/ascii/", s.ascii)
-	mux.HandleFunc("GET /ascii", redirectASCII)
-
 	mux.Handle("GET /css/", web.Static())
 	mux.Handle("GET /js/", web.Static())
 	mux.HandleFunc("GET /api/services", s.getServices)
@@ -85,6 +63,9 @@ func (s *Server) build(list []services.Service) (http.Handler, error) {
 	// every pattern below is a valid, non-conflicting ServeMux pattern and
 	// registration cannot panic. A target that still fails to parse is
 	// reported instead of being handed to proxy.New.
+	//
+	// The prefix is forwarded unchanged; wrapping p in StripPrefix would break
+	// backends that keep their own base path, like File Browser and Vite.
 	for _, service := range list {
 		if service.Proxy == "" {
 			continue
@@ -94,6 +75,13 @@ func (s *Server) build(list []services.Service) (http.Handler, error) {
 			return nil, fmt.Errorf("service %q: parse target: %w", service.Name, err)
 		}
 		p := proxy.New(target)
+		if service.Redirect {
+			// Only the bare prefix redirects: Vite is built for "/ascii/" and
+			// cannot serve the no-slash form, while the subtree still proxies.
+			mux.HandleFunc("GET "+service.Proxy, redirectPrefix(service.Proxy))
+			mux.Handle(service.Proxy+"/", p)
+			continue
+		}
 		mux.Handle(service.Proxy, p)
 		mux.Handle(service.Proxy+"/", p)
 	}
@@ -133,11 +121,15 @@ func (s *Server) dashboard(w http.ResponseWriter, _ *http.Request) {
 	_, _ = page.WriteTo(w)
 }
 
-// redirectASCII sends the bare prefix to the Vite base, keeping the query.
-func redirectASCII(w http.ResponseWriter, r *http.Request) {
-	location := "/ascii/"
-	if r.URL.RawQuery != "" {
-		location += "?" + r.URL.RawQuery
+// redirectPrefix sends the bare prefix to the subtree form, keeping the query.
+// It is built per service because each proxy prefix needs its own target path.
+func redirectPrefix(prefix string) http.HandlerFunc {
+	target := prefix + "/"
+	return func(w http.ResponseWriter, r *http.Request) {
+		location := target
+		if r.URL.RawQuery != "" {
+			location += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, location, http.StatusMovedPermanently)
 	}
-	http.Redirect(w, r, location, http.StatusMovedPermanently)
 }

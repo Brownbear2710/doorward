@@ -5,6 +5,7 @@ package e2e
 import (
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,6 +46,107 @@ func TestDashboardShowsTiles(t *testing.T) {
 		if err := expect.Locator(tile).ToContainText(want.name); err != nil {
 			t.Fatalf("tile %d text: %v", i, err)
 		}
+	}
+
+	// The seed sets redirect only on ASCII Studio; the tile must expose it so
+	// the editor can carry the flag back into its next PUT.
+	for _, want := range []struct{ name, redirect string }{
+		{"ASCII Studio", "true"},
+		{"File Browser", "false"},
+	} {
+		tile := page.Locator(`.tile[data-name="` + want.name + `"]`)
+		if err := expect.Locator(tile).ToHaveAttribute("data-redirect", want.redirect); err != nil {
+			t.Fatalf("%s data-redirect: %v", want.name, err)
+		}
+	}
+}
+
+// TestEditingASCIIKeepsRedirect proves the editor round trip keeps a service's
+// redirect flag: saving ASCII Studio unchanged still yields a bare /ascii 301.
+func TestEditingASCIIKeepsRedirect(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorward(t, fb, ascii)
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	tile := page.Locator(`.tile[data-name="ASCII Studio"]`)
+	if err := tile.Hover(); err != nil {
+		t.Fatalf("hover ASCII tile: %v", err)
+	}
+	if err := tile.Locator(`button[data-action="edit"]`).Click(); err != nil {
+		t.Fatalf("click edit on ASCII tile: %v", err)
+	}
+
+	// beginEdit opens the dialog before its GET /api/services returns; the save
+	// button only enables once the record has loaded into the fields.
+	save := page.Locator("#service-save")
+	waitFor(t, "the ASCII editor to load its current values", func() bool {
+		enabled, err := save.IsEnabled()
+		return err == nil && enabled
+	})
+
+	checked, err := page.Locator("#service-redirect").IsChecked()
+	if err != nil {
+		t.Fatalf("read #service-redirect: %v", err)
+	}
+	if !checked {
+		t.Fatal("#service-redirect is unchecked for ASCII Studio; editing would drop the 301")
+	}
+
+	// The save handler PUTs and then reloads. A marker set now vanishes with the
+	// old JS realm, so waiting for it to disappear proves the PUT reached disk
+	// before services.json is read below.
+	if _, err := page.Evaluate(`() => { window.__doorwardBeforeEditSave = true; }`); err != nil {
+		t.Fatalf("mark the page before save: %v", err)
+	}
+	if err := save.Click(); err != nil {
+		t.Fatalf("click save on ASCII tile: %v", err)
+	}
+	if _, err := page.WaitForFunction("() => window.__doorwardBeforeEditSave === undefined", nil); err != nil {
+		t.Fatalf("wait for the dashboard reload after save: %v", err)
+	}
+
+	tiles := page.Locator("a.btn")
+	if err := expect.Locator(tiles).ToHaveCount(3); err != nil {
+		t.Fatalf("tile count after save: %v", err)
+	}
+
+	path := servicesFile(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s after save: %v", path, err)
+	}
+	for _, want := range []string{
+		`"redirect": true`,
+		`"proxy": "/ascii"`,
+		`"target": "` + ascii.URL() + `"`,
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("%s after save = %s, want it to contain %s", path, data, want)
+		}
+	}
+
+	// Finally, the behaviour the flag exists for: the bare prefix redirects and
+	// keeps the query, instead of proxying to a Vite route that would 404.
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Get(srv.base + "/ascii?x=1")
+	if err != nil {
+		t.Fatalf("GET /ascii?x=1: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusMovedPermanently {
+		t.Fatalf("GET /ascii?x=1 status = %d, want 301", resp.StatusCode)
+	}
+	if loc := resp.Header.Get("Location"); loc != "/ascii/?x=1" {
+		t.Fatalf("GET /ascii?x=1 Location = %q, want /ascii/?x=1", loc)
 	}
 }
 
@@ -251,9 +353,9 @@ func TestStaticCSSIsServed(t *testing.T) {
 // a new tile is persisted to services.json, survives a reload, then is removed
 // through its own controls.
 func TestDashboardAddsAndRemovesService(t *testing.T) {
-	// Every test process resolves services.json next to sharedBinary, so the
-	// file must be absent before this test starts and after it ends. Otherwise
-	// TestDashboardShowsTiles (which expects exactly three tiles) breaks.
+	// Every test process resolves services.json next to sharedBinary. Drop the
+	// current list so this test starts from the seed startDoorward writes, and
+	// drop the list it leaves behind on cleanup; the next test re-seeds.
 	removeServicesFile(t)
 	t.Cleanup(func() { removeServicesFile(t) })
 
@@ -276,12 +378,44 @@ func TestDashboardAddsAndRemovesService(t *testing.T) {
 	for _, field := range []struct{ selector, value string }{
 		{"#service-name", "E2E Service"},
 		{"#service-url", "/demo/"},
-		{"#service-icon", "fa-solid fa-flask"},
 	} {
 		if err := page.Locator(field.selector).Fill(field.value); err != nil {
 			t.Fatalf("fill %s: %v", field.selector, err)
 		}
 	}
+
+	if err := page.Locator("#service-icon-choose").Click(); err != nil {
+		t.Fatalf("open icon picker: %v", err)
+	}
+	if err := page.Locator("#icon-search").Fill("flask"); err != nil {
+		t.Fatalf("search icons for flask: %v", err)
+	}
+	if err := page.Locator(`.icon-option[data-icon="fa-solid fa-flask"]`).Click(); err != nil {
+		t.Fatalf("pick flask icon: %v", err)
+	}
+
+	iconValue, err := page.Locator("#service-icon").InputValue()
+	if err != nil {
+		t.Fatalf("read #service-icon after pick: %v", err)
+	}
+	if want := "fa-solid fa-flask"; iconValue != want {
+		t.Fatalf("#service-icon after pick = %q, want %q", iconValue, want)
+	}
+	iconName, err := page.Locator("#icon-name").InnerText()
+	if err != nil {
+		t.Fatalf("read #icon-name after pick: %v", err)
+	}
+	if want := "Flask"; iconName != want {
+		t.Fatalf("#icon-name after pick = %q, want %q", iconName, want)
+	}
+	pickerVisible, err := page.Locator("#icon-picker").IsVisible()
+	if err != nil {
+		t.Fatalf("check #icon-picker visibility after pick: %v", err)
+	}
+	if pickerVisible {
+		t.Fatal("#icon-picker is still visible after picking an icon")
+	}
+
 	if err := page.Locator("#service-save").Click(); err != nil {
 		t.Fatalf("click save service: %v", err)
 	}
@@ -309,6 +443,9 @@ func TestDashboardAddsAndRemovesService(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "E2E Service") {
 		t.Fatalf("%s after add = %s, want it to contain E2E Service", path, data)
+	}
+	if !strings.Contains(string(data), `"icon": "fa-solid fa-flask"`) {
+		t.Fatalf("%s after add = %s, want it to contain the picked icon class", path, data)
 	}
 
 	// Persistence, not just DOM state: a second GET / must render the stored
@@ -360,8 +497,8 @@ func servicesFile(t *testing.T) string {
 	return filepath.Join(filepath.Dir(sharedBinary), "services.json")
 }
 
-// removeServicesFile deletes the persisted list so a process started
-// afterwards falls back to the built-in three tiles. A missing file is fine.
+// removeServicesFile deletes the persisted list. The next startDoorward writes
+// a fresh seed, so a missing file cannot leak services between tests.
 func removeServicesFile(t *testing.T) {
 	t.Helper()
 	path := servicesFile(t)

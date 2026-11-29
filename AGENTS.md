@@ -1,0 +1,170 @@
+# AGENTS.md
+
+Onboarding guide for coding agents. Full docs: `README.md`. Clean-code contract:
+`CONTRIBUTING.md`.
+
+## What this is
+
+doorward is a single-binary Go reverse proxy and home portal. It owns one port,
+serves an embedded dashboard whose tiles and proxy routes all come from
+`services.json`, and forwards each proxy path to a backend that keeps its own
+base path. The live deployment serves File Browser on `/filebrowser` and ASCII
+Studio on `/ascii/`, with a bare `/ascii` redirect; a fresh install starts
+empty. Tiles are edited through `PUT /api/services` and persisted to
+`services.json` next to the executable.
+
+## Golden rules
+
+- Root module is standard library only: no `require`, no new dependencies. `e2e/`
+  is a separate Playwright module; never import it from the server.
+- Preserve the deployment's public routes and status codes; see the route table
+  in `README.md`. The `/ascii` 301 is a `redirect: true` service, not a
+  hardcoded handler.
+- Forward path and query unchanged and rewrite `Host`; never use `StripPrefix`.
+- Never add `WriteTimeout`; keep `ReadHeaderTimeout` and `IdleTimeout` for streams.
+- Wrappers must preserve `Unwrap()`, `Hijack`, and `Flush`.
+- Validate service lists only in `services.Validate`; never duplicate its rules.
+- `services.json` is live runtime data next to the executable, gitignored; never commit or delete it.
+- No secrets or machine paths in code; no mutable package globals.
+- Embedded assets require a rebuild. Keep `main.go` to wiring only.
+
+## Layout
+
+```text
+doorward/
+├── main.go, go.mod, ecosystem.config.js
+├── internal/
+│   ├── config/config.go        # Config, Load
+│   ├── proxy/proxy.go          # reverse proxy, Host rewrite, 502
+│   ├── services/{service.go, store.go, store_test.go}  # model, store
+│   ├── server/{server.go, api.go, middleware.go, server_test.go}  # routing, proxies
+│   └── web/{assets.go, index.html, public/css/style.css, public/js/{dashboard.js, icons.js}}
+├── e2e/                        # separate Go module: Playwright, stubs, harness
+├── scripts/{run-spare.ps1, smoke.ps1, e2e.ps1, e2e.sh}
+└── .github/workflows/ci.yml
+```
+
+## Commands
+
+```bash
+gofmt -w .
+gofmt -l .        # must print nothing
+go vet ./...
+go test -count=1 ./...
+```
+
+```powershell
+go build -o doorward.exe .
+.\doorward.exe -version
+$env:PORT = "8080"
+.\doorward.exe
+```
+
+```bash
+go build -o doorward .    # macOS/Linux
+PORT=8080 ./doorward
+```
+
+```powershell
+pwsh -NoProfile -File .\scripts\run-spare.ps1 -Rebuild
+pwsh -NoProfile -File .\scripts\smoke.ps1 -Base http://127.0.0.1:8080
+pwsh -NoProfile -File .\scripts\e2e.ps1 -NoInstall
+```
+
+```bash
+cd e2e
+go test -tags=e2e -count=1 -v ./...
+```
+
+- `go test -count=1 ./...` never runs e2e: nested module plus `e2e` build tag.
+- `smoke.ps1` runs 11 read-only checks; start an instance and both backends first.
+- Go 1.26+ is required; PowerShell scripts need 7+ (`pwsh`). If `go` is not on
+  `PATH`, see the Windows install note in `README.md`.
+
+## Architecture invariants
+
+- One origin, one port; dashboard and proxies share the listener.
+- Every proxy comes from a service with `proxy`+`target`; the prefix forwards
+  path/query unchanged and `Host` is rewritten to the target.
+- A normal proxy service registers `<prefix>` and `<prefix>/`. A
+  `redirect: true` service registers `GET <prefix>` as a `301` to `<prefix>/`
+  (query kept) and `<prefix>/` as the proxy.
+- `GET /api/services` returns the live list; `PUT` replaces it fully (1 MiB cap, `400`/`500`, no auth).
+- Reserved first segments: `api`, `css`, `js`.
+- `/electricity` → `404`; wrong method → `405`.
+- Missing, malformed, `null` or invalid `services.json` starts with an empty
+  list; `[]` is valid. There is no built-in fallback.
+- Config is only `PORT` plus the exe-relative `services.json` path; proxy
+  targets live in the service list.
+- Save order: validate, write a temp file, rename over `services.json`, then swap
+  the mux and list. Manual edits load only at startup.
+
+## Editing the dashboard
+
+- Template: `internal/web/index.html`. CSS: `internal/web/public/css/style.css`.
+  JS: `internal/web/public/js/dashboard.js`. Catalogue:
+  `internal/web/public/js/icons.js`.
+- `internal/web/assets.go` embeds `index.html` and `public/`. Rebuild and restart
+  after asset changes; there is no live reload.
+- Keep tiles as `<a class="btn">`: e2e counts `a.btn` and expects one per service.
+- The editor's optional proxy fieldset holds `proxy`, `target` and the
+  `redirect` checkbox; each tile carries the flag as `data-redirect`. Editing a
+  service must preserve `redirect` (and any out-of-catalogue icon class), and a
+  checked redirect without a proxy is rejected.
+- `icons.js` is a classic global script (`window.DOORWARD_ICON_GROUPS`) loaded
+  before `dashboard.js`; it derives `fa-solid fa-<name>` or `fa-brands fa-<name>`
+  into the hidden `#service-icon`.
+- Preserve out-of-catalogue icon classes. No modules, bundler, or new dependency.
+
+## Deployment
+
+- PM2 app `doorward` in `ecosystem.config.js` runs `./doorward.exe` in the repo
+  root with `PORT=80`.
+- `services.json` must contain the File Browser and ASCII Studio entries with
+  `proxy`, `target`, and `redirect: true` on ASCII. Earlier releases read
+  `FILEBROWSER_URL`/`ASCII_URL`; those variables are retired, and the same
+  origins now live in each service's `target`.
+- After rebuilding, restart so the process loads the new embedded image:
+
+```powershell
+go build -o doorward.exe .
+pm2 restart doorward --update-env
+pm2 save
+```
+
+- A running process keeps the old image in memory until restarted.
+- Verify `/`, `/js/icons.js`, `/api/services`, `/filebrowser/` and `/ascii/`,
+  plus the bare `/ascii` 301, after the restart.
+- Never overwrite or delete live `services.json`. LAN-only: no auth, no TLS.
+
+## Tests
+
+- Test via `server.New`/`httptest` and fake backends; no fixed ports or real backends.
+- Every route, API, fallback, proxy-header, or service-list change needs a test.
+  `GET`/`PUT /api/services` and every `<proxy>` prefix are routes.
+- A `redirect: true` service needs the bare-prefix `301` (query kept), the
+  subtree proxy, and a redirect round trip through the API.
+- Keep the raw `101` WebSocket upgrade test passing. Browser-only behaviour
+  belongs in `e2e/`; do not duplicate every unit test.
+
+## PR checklist
+
+- [ ] `gofmt -l .` prints nothing.
+- [ ] `go vet ./...` passes.
+- [ ] `go test -count=1 ./...` passes.
+- [ ] `go build -o doorward.exe .` (or `-o doorward`) succeeds.
+- [ ] `smoke.ps1` passes 11/11 against a spare instance with both backends.
+- [ ] `e2e.ps1 -NoInstall` (or the tagged e2e command) passes.
+- [ ] `README.md` updated when routes, config, commands, defaults, or layout change.
+
+## Commit style
+
+Use `area: imperative summary`, lowercase after the colon, no trailing period.
+
+```text
+proxy: preserve the /ascii prefix
+routes: keep the query on the bare /ascii redirect
+```
+
+Useful areas: `routes`, `proxy`, `config`, `assets`, `services`, `middleware`,
+`tests`, `e2e`, `scripts`, `ci`, `docs`.

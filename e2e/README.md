@@ -2,11 +2,16 @@
 
 A real-browser suite for the doorward front door, written with
 [Playwright for Go](https://github.com/mxschmitt/playwright-go). It
-builds the root `doorward` binary, points it at two in-process stub backends,
-and drives headless Chromium through the dashboard, both proxies, the bare
-`/ascii` redirect, a WebSocket upgrade, the embedded static assets, and a
-dashboard editor round trip that adds a service, checks that it persists across
-a reload, and removes it again.
+builds the root `doorward` binary, writes a `services.json` with the three
+deployment services whose proxy targets are two in-process stub backends, and
+drives headless Chromium through the dashboard, both proxies, the bare `/ascii`
+redirect, a WebSocket upgrade, the embedded static assets, and two dashboard
+editor round trips: adding and removing a service, and editing ASCII Studio
+without dropping its `redirect` flag.
+
+Every tile and proxy route is data-driven, so the suite no longer sets
+`FILEBROWSER_URL` or `ASCII_URL`; both variables are retired. The harness seeds
+the complete service list before each start.
 
 The suite lives in its own module (`github.com/Brownbear2710/doorward/e2e`) and
 every test file carries `//go:build e2e`, so the root module stays
@@ -16,7 +21,7 @@ dependency-free and a plain `go test ./...` never compiles it.
 
 | Test | Request | Assertion |
 |---|---|---|
-| `TestDashboardShowsTiles` | `GET /` | title `Dashboard :: Home`; exactly three `a.btn` tiles with `href` `http://10.28.95.1`, `/filebrowser`, `/ascii/` (and matching names) |
+| `TestDashboardShowsTiles` | `GET /` | title `Dashboard :: Home`; exactly three `a.btn` tiles with `href` `http://10.28.95.1`, `/filebrowser`, `/ascii/` (and matching names); `.tile[data-name="ASCII Studio"]` has `data-redirect="true"` and `.tile[data-name="File Browser"]` has `data-redirect="false"` |
 | `TestASCIITileNavigates` | click the `/ascii/` tile | final URL ends `/ascii/`; body contains `STUB-ASCII` |
 | `TestASCIIAssetKeepsPrefix` | `GET /ascii/`, then `/ascii/assets/app.js` | the page executes the script tag (`window.__asciiLoaded`); asset is `200` and contains `__asciiLoaded`; the ASCII stub recorded exactly `/ascii/assets/app.js` |
 | `TestBareASCIIRedirectPreservesQuery` | `GET /ascii?x=1` | lands on `/ascii/?x=1` (301 followed, query preserved) and renders `STUB-ASCII` |
@@ -24,11 +29,15 @@ dependency-free and a plain `go test ./...` never compiles it.
 | `TestFileBrowserTileAndHealth` | click the `/filebrowser` tile, then `/filebrowser/health` | final URL `/filebrowser/`; body contains `STUB-FILEBROWSER`; health is `200 application/json` with `{"status":"ok"}`; stub recorded `/filebrowser/health` |
 | `TestElectricityRemainsUnmounted` | `GET /electricity` | `404` (parity with the Express dashboard) |
 | `TestStaticCSSIsServed` | `GET /css/style.css` | `200` with a `text/css` content type |
-| `TestDashboardAddsAndRemovesService` | click `#add-service`, fill `#service-name` / `#service-url` / `#service-icon`, save; later hover the new tile and click `button[data-action="remove"]`, accepting the `window.confirm` | 4 `a.btn` tiles and an `a.btn[href="/demo/"]` reading `E2E Service`; `services.json` contains `E2E Service`; a reload still shows 4 tiles; after removal 3 tiles, no `/demo/` tile, and `E2E Service` gone from `services.json` |
+| `TestDashboardAddsAndRemovesService` | click `#add-service`, fill name/URL, open `#service-icon-choose`, search `flask`, pick `.icon-option[data-icon="fa-solid fa-flask"]`, save; then remove via the tile action | `#service-icon` = `fa-solid fa-flask`; 4 `a.btn` tiles and an `a.btn[href="/demo/"]` reading `E2E Service`; `services.json` contains `E2E Service` and `"icon": "fa-solid fa-flask"`; a reload still shows 4 tiles; after removal 3 tiles, no `/demo/` tile, and `E2E Service` gone from `services.json` |
+| `TestEditingASCIIKeepsRedirect` | hover `.tile[data-name="ASCII Studio"]`, click `button[data-action="edit"]`, wait for `#service-save`, verify `#service-redirect`, save; then `GET /ascii?x=1` without following redirects | `#service-redirect` is checked; 3 `a.btn` tiles after the reload; `services.json` still has `"redirect": true`, `"proxy": "/ascii"` and the ASCII stub target; `GET /ascii?x=1` is `301` with `Location: /ascii/?x=1` |
 
 Every test gets a fresh browser context. No test uses a fixed port: the harness
-asks the OS for a free loopback port, writes `PORT`, `FILEBROWSER_URL` and
-`ASCII_URL` into the child environment, and kills the process tree on cleanup
+asks the OS for a free loopback port and writes `PORT` into the child
+environment. Before each start it also writes `services.json` next to the test
+binary with the three deployment services (Router Admin, File Browser, ASCII
+Studio), using the stub origins as proxy targets; the retired `FILEBROWSER_URL`
+and `ASCII_URL` variables are not used. Cleanup kills the process tree
 (`taskkill /T /F` on Windows, `Kill` elsewhere). Port 80, pm2 and the live
 `filebrowser-q` / `ascii-studio` processes are never touched.
 
@@ -38,7 +47,9 @@ The contract under test is that doorward forwards each prefix **unchanged**:
 `/filebrowser/...` must reach File Browser with `/filebrowser` intact, and
 `/ascii/...` must reach Vite with `/ascii/` intact. The real services are not
 needed for that, are not available on CI, and starting them locally would
-interfere with the live deployment.
+interfere with the live deployment. The seeded `services.json` points each
+proxy at the matching stub, so routing is exercised through the same data path
+as a real install.
 
 `stubs.go` therefore provides:
 
@@ -117,7 +128,7 @@ offline once the browser is cached.
 
 ## Files
 
-- `e2e_test.go` — the nine browser tests.
+- `e2e_test.go` — the ten browser tests.
 - `harness_test.go` — `TestMain`, binary build, server lifecycle, Playwright
   startup, per-test contexts, cleanup and polling helpers.
 - `support_test.go` — assertion polling, header lookup and the concurrency-safe

@@ -14,8 +14,11 @@ backend needs a rebuild.
   proxy, including the `101 Switching Protocols` upgrade.
 - **Stdlib only** — no runtime dependencies; the dashboard template, CSS and
   JS are embedded in the executable.
-- **Configurable** — environment variables for the port and both backends, plus
-  an optional `services.json` for the tiles.
+- **Runtime-editable services** — add, edit and remove tiles from the dashboard
+  itself, persisted to an optional `services.json` next to the executable.
+  A tile can also claim a proxy prefix that starts working without a restart.
+- **Configurable** — environment variables for the port and both built-in
+  backends.
 - **Small and boring** — request logging, graceful shutdown, and a `502` when a
   backend is down instead of a crash.
 
@@ -45,21 +48,36 @@ Browser ──► http://<host>:80 ──► doorward (Go net/http)
       /css/*, /js/*         baseURL /filebrowser    base /ascii/
 ```
 
-doorward listens on `:PORT` (every interface). Both proxies rewrite `Host` to the
-backend and leave the path and query unchanged. A dead backend produces
-`502 bad gateway`; it does not stop the process. The Router Admin tile is a
-plain external link in the dashboard, not a proxy route.
+doorward listens on `:PORT` (every interface). Every proxy — the two built-ins
+and each prefix defined by a service — rewrites `Host` to its backend and leaves
+the path and query unchanged. A dead backend produces `502 bad gateway`; it does
+not stop the process. The Router Admin tile is a plain external link in the
+dashboard, not a proxy route.
 
-| Route                        | Methods | Behaviour                                                                                    |
-| ---------------------------- | ------- | -------------------------------------------------------------------------------------------  |
-| `/`                          | `GET`   | Dashboard HTML from the embedded template; tiles come from `services.json` or the built-ins. |
-| `/filebrowser`               | any     | Reverse proxy to `FILEBROWSER_URL`; path and query forwarded unchanged.                      |
-| `/filebrowser/*`             | any     | Same proxy for the subtree; the `/filebrowser` prefix is **not** stripped.                   |
-| `/ascii`                     | `GET`   | `301` to `/ascii/`; the query string is preserved.                                           |
-| `/ascii/*`                   | any     | Reverse proxy to `ASCII_URL`; the `/ascii/` prefix is **not** stripped.                      |
-| `/css/*`, `/js/*`            | `GET`   | Embedded static assets; directory paths return `404`.                                        |
-| `/electricity`               | any     | `404` — the legacy route exists in the old dashboard but is not mounted here.                |
-| anything else                | any     | `404`; a registered path with the wrong method returns `405`.                                |
+The service list is live state: the dashboard's add/edit/remove controls call
+`/api/services`, and a successful `PUT` writes `services.json` and swaps in a
+rebuilt mux, so the tiles and routes change on the next request.
+
+| Route                        | Methods   | Behaviour                                                                                    |
+| ---------------------------- | --------- | -------------------------------------------------------------------------------------------- |
+| `/`                          | `GET`     | Dashboard HTML from the embedded template; tiles come from the live service list.            |
+| `/api/services`              | `GET`     | Current service list as JSON (`[]` when empty).                                              |
+| `/api/services`              | `PUT`     | Replaces the whole list, writes `services.json`, hot-swaps the proxy routes; `400`/`500`.    |
+| `/filebrowser`               | any       | Reverse proxy to `FILEBROWSER_URL`; path and query forwarded unchanged.                      |
+| `/filebrowser/*`             | any       | Same proxy for the subtree; the `/filebrowser` prefix is **not** stripped.                   |
+| `/ascii`                     | `GET`     | `301` to `/ascii/`; the query string is preserved.                                           |
+| `/ascii/*`                   | any       | Reverse proxy to `ASCII_URL`; the `/ascii/` prefix is **not** stripped.                      |
+| `/css/*`, `/js/*`            | `GET`     | Embedded static assets; directory paths return `404`.                                        |
+| `/electricity`               | any       | `404` — the legacy route exists in the old dashboard but is not mounted here.                |
+| `<proxy>`                    | any       | Prefix from a service with `proxy`+`target`; proxied to `target`, prefix preserved.          |
+| `<proxy>/`                   | any       | Same proxy for the subtree under a service prefix.                                           |
+| anything else                | any       | `404`; a registered path with the wrong method returns `405`.                                |
+
+A service prefix is registered at both `<proxy>` and `<proxy>/`, so the bare
+prefix reaches the backend too. A frontend whose own base path is `/demo/` can
+therefore be proxied at `/demo` exactly like the built-ins. A backend that is
+down returns `502`, and only a validated prefix can be registered: `api`, `css`,
+`js`, `filebrowser` and `ascii` are reserved first segments.
 
 ServeMux also canonicalizes paths before routing: a request for `/css` redirects
 to `/css/`, and repeated slashes or `..` segments are cleaned with a redirect.
@@ -143,7 +161,9 @@ access, see [Security](#security).
 
 ## Configuration
 
-All settings are read once at startup from the environment.
+All settings are read once at startup from the environment. The dashboard's
+service list is the exception: it lives in `services.json` and can be replaced
+without a restart.
 
 | Variable           | Default                  | Meaning                                                                           |
 | ------------------ | ------------------------ | ------------------------------------------------------------------------------    |
@@ -180,7 +200,8 @@ version and exits. The default is `dev`; set a real value at build time with
 
 Optional. It replaces the dashboard tiles; it is not merged with the built-ins.
 Put it next to the executable (`doorward.exe` on Windows), not in the current
-working directory.
+working directory. The dashboard writes this file for you; creating it by hand
+before the first start works too.
 
 ```json
 [
@@ -198,20 +219,85 @@ working directory.
     "name": "ASCII Studio",
     "url": "/ascii/",
     "icon": "fa-solid fa-font"
+  },
+  {
+    "name": "Demo App",
+    "url": "/demo/",
+    "icon": "fa-solid fa-flask",
+    "proxy": "/demo",
+    "target": "http://127.0.0.1:3000"
   }
 ]
 ```
 
 `name` is the tile label, `url` is absolute or root-relative, and `icon` is a
 [Font Awesome](https://fontawesome.com/) class (the dashboard loads Font Awesome
-from cdnjs). The example above reproduces the built-in tiles; change the entries
-you need.
+from cdnjs). All three must be non-blank. The first three entries reproduce the
+built-in tiles; the fourth adds a proxied app on `/demo`.
+
+`proxy` and `target` are optional and must be present together:
+
+- `proxy` is a root-relative prefix such as `/demo`. It must start with `/`,
+  have no trailing slash, and contain no empty, `.` or `..` segment, no `//`,
+  and no whitespace, `?` or `#`. Each segment may only use letters, digits,
+  `.`, `_`, `~` and `-`.
+- The first segment cannot be `api`, `css`, `js`, `filebrowser` or `ascii`,
+  because the mux already owns those paths. Each prefix may appear only once.
+- `target` is an `http` or `https` origin only, for example
+  `http://127.0.0.1:3000`. A path (other than a lone `/`), query, fragment or
+  userinfo is rejected.
+- A valid pair registers both `/demo` and `/demo/`; the path and query are
+  forwarded unchanged and `Host` is rewritten, exactly like the built-ins.
+  Saving a list without the pair removes those routes with the same save.
+
+The dashboard checks these rules before saving. A successful save rewrites
+`services.json` atomically — a sibling temp file renamed over the old one, mode
+`0644`, two-space indent and a trailing newline — then swaps the routes in
+memory, so a dashboard edit applies immediately. The file is still loaded only
+at startup, so restart the process after a manual change.
 
 The file is optional. If it is missing, doorward quietly uses the built-ins. If
-it is unreadable, malformed, JSON `null`, or any entry has a blank `name`,
-`url` or `icon`, doorward logs the reason and uses all built-in tiles. An empty
-array is valid and renders an empty grid. Changes require a restart.
-`services.json` is gitignored, so local tiles do not end up in the repository.
+it is unreadable, malformed, JSON `null`, or any entry fails the rules above,
+doorward logs the reason once and uses all built-in tiles. An empty array is
+valid and renders an empty grid. `services.json` is gitignored, so local tiles
+do not end up in the repository.
+
+### Services API
+
+`GET /api/services` returns the live list as `application/json`; an empty list
+is `[]`, never `null`. `PUT /api/services` takes the complete list with the same
+shape as `services.json`, validates it, persists it and hot-swaps the routes.
+The response is the saved list as JSON.
+
+| Status | Meaning                                                                                       |
+| ------ | --------------------------------------------------------------------------------------------- |
+| `200`  | `GET`: the current list. `PUT`: the saved list; the file and routes are updated.              |
+| `400`  | Malformed JSON, an unknown field, trailing data, `null`, or a list that fails validation.     |
+| `500`  | `could not save services` — the file cannot be written; the old list and file stay live.      |
+| `405`  | Any other method, such as `POST`; a `GET` pattern also serves `HEAD`.                         |
+
+Errors are `text/plain` and name the offending field where possible. The request
+body is capped at 1 MiB; a larger `PUT` fails with `400`. The API has no
+authentication, so anyone who can reach the port can rewrite the list (see
+[Security](#security)).
+
+```powershell
+# Read the current list.
+curl.exe http://127.0.0.1:8080/api/services
+
+# Replace it with a local file (note the backtick line continuation).
+curl.exe -X PUT http://127.0.0.1:8080/api/services `
+    -H "Content-Type: application/json" `
+    --data-binary "@services.json"
+```
+
+The same request in a POSIX shell uses `\` for line continuation:
+
+```bash
+curl -X PUT http://127.0.0.1:8080/api/services \
+    -H "Content-Type: application/json" \
+    --data-binary @services.json
+```
 
 ## Running permanently
 
@@ -282,16 +368,22 @@ go test ./...
 go vet ./...
 ```
 
-The tests use `httptest`, need no backends and bind no fixed ports. They cover:
+The tests live beside the packages under `internal/`, so `go test ./...` runs
+them without building the binary. They use `httptest`, need no backends and bind
+no fixed ports. They cover:
 
 - dashboard rendering, content type, and the default tile URLs and icons;
 - the bare `/ascii` redirect with the query string preserved;
 - `/ascii/*` forwarding the path and rewriting `Host`;
 - `/filebrowser` and `/filebrowser/*` forwarding the path;
-- invalid proxy URLs making `newMux` fail with the variable name in the error;
+- invalid proxy URLs making `server.New` fail with the variable name in the
+  error;
 - `/electricity` returning `404`, static directories returning `404`, and path
   traversal not leaking files;
 - `services.json` parsing: valid, empty, malformed, `null`, incomplete, missing;
+- the services API through `server.New`: adding and removing a service,
+  validation failures, persistence across a restart, and a hot-swapped proxy
+  prefix;
 - a `101` WebSocket upgrade through the logging wrapper, using a raw TCP
   handshake.
 
@@ -342,6 +434,8 @@ doorward instance per test on spare ports, runs the browser suite, and tears
 everything down. The e2e code is a separate Go module under `e2e/` behind the
 `e2e` build tag, so `go test ./...` in the root never downloads Playwright.
 
+The per-test coverage table lives in [`e2e/README.md`](e2e/README.md).
+
 Chromium is installed by the e2e script on first run; there is no separate
 browser step. The script runs the pinned Playwright module's `install chromium`
 for the version in `e2e/go.mod` (with OS dependencies on CI) and needs neither
@@ -356,64 +450,93 @@ CI. The same `bash scripts/e2e.sh` runs in GitHub Actions.
 
 ```text
 doorward/
-├── go.mod              # module path and Go 1.26
-├── main.go             # entry point: flags, listener, timeouts, shutdown
-├── config.go           # environment loading and proxy URL validation
-├── routes.go           # ServeMux: dashboard, redirect, proxies, static
-├── proxy.go            # reverse proxy, Host rewrite, 502 handling
-├── middleware.go       # request logging and the ResponseWriter wrapper
-├── assets.go           # go:embed of web/, template, and static file server
-├── services.go         # Service type, built-in tiles, services.json fallback
-├── main_test.go        # unit and httptest integration tests
-├── web/
-│   ├── index.html      # dashboard template (tile grid)
-│   └── public/
-│       ├── css/        # dashboard stylesheet
-│       └── js/         # dashboard helper scripts
-├── e2e/                # separate Go module: Playwright tests and stub backends
+├── go.mod                  # module path and Go 1.26
+├── main.go                 # entry point: flags, config, http.Server, shutdown
+├── internal/
+│   ├── config/
+│   │   └── config.go       # Config, Load, proxy URL validation
+│   ├── services/
+│   │   ├── service.go      # Service type, validation, built-in tiles
+│   │   ├── store.go        # live service list: load, atomic save, swap
+│   │   └── store_test.go   # services.json parsing and store behaviour
+│   ├── proxy/
+│   │   └── proxy.go        # reverse proxy, Host rewrite, 502 handling
+│   ├── web/
+│   │   ├── assets.go       # go:embed, template, and static file server
+│   │   ├── index.html      # dashboard template (tile grid and editor dialog)
+│   │   └── public/
+│   │       ├── css/        # dashboard stylesheet
+│   │       └── js/         # dashboard editor and tile controls
+│   └── server/
+│       ├── server.go       # Server, mux build, dashboard, hot swap
+│       ├── api.go          # GET/PUT /api/services
+│       ├── middleware.go   # request logging and the ResponseWriter wrapper
+│       └── server_test.go  # unit and httptest integration tests
+├── e2e/                    # separate Go module: Playwright tests and stub backends
 ├── scripts/
-│   ├── smoke.ps1       # 11 read-only checks against a running instance
-│   ├── run-spare.ps1   # build and run on 8080 without touching PM2/port 80
-│   ├── e2e.ps1         # Playwright runner for Windows
-│   └── e2e.sh          # Playwright runner for Linux/macOS and CI
+│   ├── smoke.ps1           # 11 read-only checks against a running instance
+│   ├── run-spare.ps1       # build and run on 8080 without touching PM2/port 80
+│   ├── e2e.ps1             # Playwright runner for Windows
+│   └── e2e.sh              # Playwright runner for Linux/macOS and CI
 ├── .github/
 │   └── workflows/
-│       └── ci.yml      # gofmt, vet, test, build, e2e
-├── .editorconfig       # whitespace and encoding rules
-├── .gitattributes      # line endings and binary handling
+│       └── ci.yml          # gofmt, vet, test, build, e2e
+├── .editorconfig           # whitespace and encoding rules
+├── .gitattributes          # line endings and binary handling
 ├── .gitignore
 ├── README.md
-├── CONTRIBUTING.md     # clean-code contract and PR checklist
-└── ecosystem.config.js # optional PM2 app (PORT=80)
+├── CONTRIBUTING.md         # clean-code contract and PR checklist
+└── ecosystem.config.js     # optional PM2 app (PORT=80)
 ```
 
 ## Adding a service
 
-1. **Route it.** Add the handler in `routes.go`; if it is another backend, add a
-   proxy through `proxy.go` and a field in `Config`. Register the prefix the app
-   expects and forward it unchanged — do not `StripPrefix` unless the app's own
-   base path says otherwise.
-2. **Give it a tile.** Add `{"name", "url", "icon"}` to `services.json` next to
-   the executable. If it should ship with doorward, add it to
-   `defaultServices()` in `services.go` and update the defaults in this file.
+Most services no longer need a code change. Open the dashboard, choose **Add
+service**, and fill in the name, URL and Font Awesome icon. To proxy a prefix,
+fill in **Prefix** and **Target origin** as well; doorward registers `/prefix`
+and `/prefix/`, forwards the path and query unchanged and rewrites `Host`. The
+tile and the route work as soon as the dialog closes, because the save goes
+through `PUT /api/services` and lands in `services.json`. Use the buttons on a
+tile to edit or remove it.
+
+A code change is only needed for a service the dashboard cannot express: a
+built-in route with custom behaviour (the `/ascii` redirect is the existing
+example), a route that must exist before any tile does, or a change to the
+defaults shipped inside the binary.
+
+1. **Route it.** Add the handler in `internal/server/server.go`; if it is
+   another backend, add a proxy through `internal/proxy` and a field in
+   `config.Config`. Register the prefix the app expects and forward it
+   unchanged — do not `StripPrefix` unless the app's own base path says
+   otherwise.
+2. **Give it a tile.** For a service users add themselves, nothing else is
+   needed: it lives in `services.json`. If it should ship with doorward, add it
+   to `Default()` in `internal/services/service.go` and update the defaults in
+   this file.
 3. **Add a smoke check.** Extend `scripts/smoke.ps1` with a GET and, where
    possible, a probe that only succeeds when the prefix survives (like
    `/filebrowser/health`).
 4. **Add an e2e check.** Extend the Playwright suite under `e2e/` so a real
    browser exercises the tile and the destination, using the stub backends.
 
-If the service needs a new origin, add an environment variable in `config.go`
-and document it in the table above in the same pull request.
+If a built-in service needs a new origin, add an environment variable in
+`internal/config/config.go` and document it in the table above in the same pull
+request. A dashboard-defined prefix does not need one: its target lives in
+`services.json` and is validated by `services.Validate` before it can be
+registered.
 
 ## Security
 
 doorward is a local-network convenience, not an internet service. It has no
 authentication, no authorization, no TLS and no rate limiting, and it listens on
 every interface (`:PORT`). Anyone who can reach the port can reach the dashboard
-and both proxies. Do not forward port 80 on your router, do not put it on a public
-IP, and do not treat the proxy as protection for FileBrowser. If you need remote
-access, use a VPN or an SSH tunnel and keep doorward on the LAN. Each backend
-keeps whatever protection it already has; doorward adds none.
+and both proxies, and can also change the service list and its proxy routes
+through the dashboard or `PUT /api/services`, pointing a prefix at another
+backend or removing a tile. That makes the LAN-only guidance below more
+important, not less. Do not forward port 80 on your router, do not put it on a
+public IP, and do not treat the proxy as protection for FileBrowser. If you need
+remote access, use a VPN or an SSH tunnel and keep doorward on the LAN. Each
+backend keeps whatever protection it already has; doorward adds none.
 
 ### Windows Firewall
 

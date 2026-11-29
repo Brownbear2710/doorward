@@ -12,6 +12,9 @@ import (
 	"os"
 	"os/signal"
 	"time"
+
+	"github.com/Brownbear2710/doorward/internal/config"
+	"github.com/Brownbear2710/doorward/internal/server"
 )
 
 // version is overridden at build time:
@@ -41,15 +44,15 @@ func run(args []string) error {
 		return nil
 	}
 
-	cfg := loadConfig()
-	handler, err := newMux(cfg)
+	cfg := config.Load()
+	handler, err := server.New(cfg)
 	if err != nil {
 		return err
 	}
 
-	server := &http.Server{
+	srv := &http.Server{
 		Addr:    ":" + cfg.Port,
-		Handler: withLogging(handler),
+		Handler: server.WithLogging(handler),
 		// Only a header deadline: File Browser streams large uploads and
 		// downloads through this server, and Vite HMR keeps WebSocket
 		// connections open indefinitely. Read/WriteTimeout would cut those.
@@ -60,7 +63,7 @@ func run(args []string) error {
 	serverErr := make(chan error, 1)
 	go func() {
 		log.Printf("doorward listening on http://localhost:%s", cfg.Port)
-		serverErr <- server.ListenAndServe()
+		serverErr <- srv.ListenAndServe()
 	}()
 
 	interrupted := make(chan os.Signal, 1)
@@ -76,6 +79,6 @@ func run(args []string) error {
 	case <-interrupted:
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return server.Shutdown(ctx)
+		return srv.Shutdown(ctx)
 	}
 }

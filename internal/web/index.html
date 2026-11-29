@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard :: Home</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='%233b82f6'><path d='M277.8 8.6c-12.3-11.4-31.3-11.4-43.5 0l-224 208c-9.6 9-12.8 22.9-8 35.1S18.8 272 32 272l16 0 0 176c0 35.3 28.7 64 64 64l288 0c35.3 0 64-28.7 64-64l0-176 16 0c13.2 0 25-8.1 29.8-20.3s1.6-26.2-8-35.1l-224-208zM240 320l32 0c26.5 0 48 21.5 48 48l0 96-128 0 0-96c0-26.5 21.5-48 48-48z'/></svg>">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- Loaded before the inline block so the page's original body/grid rules keep winning. -->
+    <link rel="stylesheet" href="/css/style.css">
+
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #121212;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+        h1 {
+            margin-bottom: 2rem;
+            color: #00adb5;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            width: 90%;
+            max-width: 800px;
+        }
+        .btn {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 25px;
+            background-color: #1e1e1e;
+            color: white;
+            text-decoration: none;
+            border-radius: 12px;
+            border: 2px solid #333;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        .btn:hover {
+            transform: translateY(-5px);
+            background-color: #00adb5;
+            border-color: #00adb5;
+            box-shadow: 0 8px 15px rgba(0, 173, 181, 0.4);
+        }
+        /* Style the FontAwesome icons */
+        .icon {
+            font-size: 2.5rem;
+            margin-bottom: 15px;
+            color: #00adb5; /* Matches the theme color */
+            transition: color 0.3s ease;
+        }
+        .btn:hover .icon {
+            color: #ffffff; /* Turns white when button is hovered */
+        }
+        .name {
+            font-weight: bold;
+            font-size: 1.1rem;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>🏠 Home Network Dashboard</h1>
+
+    <div class="grid" id="service-grid">
+        {{range .Services}}
+            <div class="tile" data-name="{{.Name}}" data-link="{{.URL}}" data-icon-class="{{.Icon}}" data-proxy="{{.Proxy}}" data-target="{{.Target}}">
+                <a href="{{.URL}}" target="_self" class="btn">
+                    <i class="{{.Icon}} icon"></i>
+                    <span class="name">{{.Name}}</span>
+                </a>
+                <div class="tile-actions">
+                    <button type="button" class="tile-action" data-action="edit" aria-label="Edit {{.Name}}">
+                        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                            <path d="M11.7 1.3a1.5 1.5 0 0 1 2.1 0l.9.9a1.5 1.5 0 0 1 0 2.1l-8.2 8.2-3.5.9.9-3.5 8.2-8.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+                        </svg>
+                    </button>
+                    <button type="button" class="tile-action" data-action="remove" aria-label="Remove {{.Name}}">
+                        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                            <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        {{end}}
+        <button type="button" class="add-tile" id="add-service" aria-haspopup="dialog">
+            <span class="add-tile-plus" aria-hidden="true">+</span>
+            <span class="add-tile-label">Add service</span>
+        </button>
+    </div>
+
+    <dialog class="editor" id="service-editor" aria-labelledby="editor-title">
+        <form class="editor-form" id="service-form" method="dialog">
+            <h2 class="editor-title" id="editor-title">Add service</h2>
+
+            <div class="editor-field">
+                <label class="editor-label" for="service-name">Name</label>
+                <input type="text" id="service-name" name="name" required autocomplete="off" spellcheck="false">
+            </div>
+
+            <div class="editor-field">
+                <label class="editor-label" for="service-url">URL</label>
+                <input type="text" id="service-url" name="url" required autocomplete="off" spellcheck="false" placeholder="https://host or /path">
+                <span class="editor-hint">Absolute URL or a path on this server. Defaults to the proxy prefix plus <code>/</code> when left blank.</span>
+            </div>
+
+            <div class="editor-field">
+                <label class="editor-label" for="service-icon">Icon</label>
+                <div class="editor-icon-row">
+                    <input type="text" id="service-icon" name="icon" required autocomplete="off" spellcheck="false" placeholder="fa-solid fa-wifi">
+                    <i class="editor-preview-icon" id="icon-preview" aria-hidden="true"></i>
+                </div>
+                <span class="editor-hint">Font Awesome class, for example <code>fa-solid fa-wifi</code>.</span>
+            </div>
+
+            <fieldset class="editor-proxy">
+                <legend>Optional reverse proxy</legend>
+                <div class="editor-field">
+                    <label class="editor-label" for="service-proxy">Prefix</label>
+                    <input type="text" id="service-proxy" name="proxy" autocomplete="off" spellcheck="false" placeholder="/demo">
+                </div>
+                <div class="editor-field">
+                    <label class="editor-label" for="service-target">Target origin</label>
+                    <input type="text" id="service-target" name="target" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:3000">
+                </div>
+                <p class="editor-hint">Fill both to proxy the prefix to a backend, or leave both empty.</p>
+            </fieldset>
+
+            <p class="editor-status" id="editor-status" role="status" aria-live="polite"></p>
+
+            <div class="editor-actions">
+                <button type="button" class="editor-button ghost" id="service-cancel">Cancel</button>
+                <button type="submit" class="editor-button primary" id="service-save">Save</button>
+            </div>
+        </form>
+    </dialog>
+
+    <script src="/js/dashboard.js" defer></script>
+</body>
+</html>

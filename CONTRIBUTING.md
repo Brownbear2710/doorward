@@ -33,7 +33,7 @@ commands plus the build.
 
 ## Tests
 
-- Test **behaviour, not implementation**. Go through `newMux` or a running
+- Test **behaviour, not implementation**. Go through `server.New` or a running
   server and assert the status, headers, body, and what a fake backend observed.
   Do not assert private fields or call unexported helpers just to raise coverage.
 - Use `httptest` and fake backends. Unit tests must not require ports 80, 2710 or
@@ -41,22 +41,31 @@ commands plus the build.
 - Use table-driven tests when the cases share setup and differ only in input and
   expected output. One clear test is better than a clever table that hides the
   scenario.
-- Every route, redirect, fallback, or proxy-header change needs a test. WebSocket
-  or streaming changes must keep the raw `101` upgrade test passing.
+- Every route, redirect, fallback, proxy-header change, or service-list change
+  needs a test. `GET` and `PUT /api/services` and every dynamic `<proxy>` prefix
+  are routes in their own right. WebSocket or streaming changes must keep the raw
+  `101` upgrade test passing.
 - E2E tests are for browser behaviour that `httptest` cannot see: navigation,
   rendered pages, and real WebSocket upgrades. Do not duplicate every unit test
   there.
 
-## File responsibilities
+## Package and file responsibilities
 
-- **One concern per file.** Configuration, routing, proxying, middleware,
-  embedded assets, and service tiles each have their own file.
+- **One concern per package.** Configuration, the service model and its store,
+  proxying, embedded assets, and the HTTP transport each have their own package
+  and files under `internal/`; keep routing, middleware and the JSON API in
+  `server` because they are transport concerns.
 - **40–80 lines is the typical size.** This is a guideline, not a lint. Split a
   file before it becomes a grab bag; test files and the e2e harness are naturally
   longer.
+- **Browser assets stay in `internal/web`.** `go:embed` can only reach files
+  inside the directory of the package that declares it, so `index.html` and
+  `public/` live there with the embed declaration. Do not move them back to the
+  repository root.
 - **No mutable package-level state** except the embedded filesystem, the parsed
   template, and the file server built from them. Constants are fine. Pass
-  everything else through `Config`, function parameters, or handler closures.
+  everything else through `config.Config`, function parameters, or handler
+  closures.
 - Keep functions short enough to read in one screen and prefer early returns over
   deep nesting.
 
@@ -73,9 +82,10 @@ commands plus the build.
   `main` logs them and exits non-zero. An invalid `FILEBROWSER_URL` or
   `ASCII_URL` must be caught before the listener starts, not turned into a `502`
   on every request.
-- **`services.json` is the exception.** It is cosmetic, so a missing, unreadable
-  or malformed file falls back to the built-in tiles. A missing file is silent;
-  the other failures log one line. The dashboard must still start.
+- **`services.json` is the exception.** It is optional runtime data, so a
+  missing, unreadable or malformed file falls back to the built-in tiles. A
+  missing file is silent; the other failures log one line. The dashboard must
+  still start.
 - **At runtime, a dead backend is `502 bad gateway`.** Log the method, URI and
   underlying error once; do not retry in a loop and do not take down the server.
 - Do not log request bodies, credentials, cookies, or tokens.
@@ -105,16 +115,47 @@ commands plus the build.
 - **Static handlers must not list directories** and must not serve outside the
   embedded tree.
 
+## Service list and API
+
+- **Validate in one place.** `services.Validate` in `internal/services/service.go`
+  is the only gate for a tile list, including every proxy prefix and target. The
+  dashboard's checks are a convenience; the server is the authority, so do not
+  reimplement the rules in a handler.
+- **Validate before the mux.** A newly added proxy prefix must pass validation
+  before it reaches `http.ServeMux`. Reject a prefix that shadows `/api`,
+  `/css`, `/js`, `/filebrowser` or `/ascii`, or that fails the segment rules,
+  with `400`; never register it and hope ServeMux copes.
+- **Write atomically and swap last.** `Store.Replace` in
+  `internal/services/store.go` validates, writes a sibling temp file with mode
+  `0644`, renames it over `services.json`, and only then swaps the in-memory
+  list. A failed write must leave the previous list and the previous file
+  unchanged.
+- **Keep the list in the store.** The live list is request-path state behind
+  `services.Store`, built by `server.New` from `config.Config`. Do not add a
+  package-level slice or another mutable global for it.
+- **API handlers are a request path.** Decode and validate the body before
+  touching disk, return `400` for a client's malformed or invalid list and `500`
+  for an I/O failure such as an unwritable directory, and never log the request
+  body. A `PUT` replaces the complete list; partial updates are not part of the
+  contract.
+
 ## Naming and layout
 
-- Follow standard Go naming: `newMux`, `loadConfig`, `withLogging`; tests are
-  `TestSubject`.
+- Follow standard Go naming: `server.New`, `config.Load`,
+  `server.WithLogging`; tests are `TestSubject`.
 - Initialisms stay uppercase: `URL`, `HTTP`, `ID`, `ASCII`.
-- Avoid stutter: `doorward.Config`, not `doorward.DoorwardConfig`.
-- Keep the package `main`. This is a single binary, not a library; extract a
-  package only when tests or the e2e harness genuinely need to import it.
+- Avoid stutter: `services.Service`, not `services.ServiceTile`.
+- **`main.go` only wires.** It parses flags, calls `config.Load`, builds
+  `server.New`, starts the `http.Server` and shuts it down; it holds no routing,
+  proxying or persistence logic.
+- **Each concern is a package under `internal/`.** `config`, `services`, `proxy`,
+  `web` and `server` each own one area; new behaviour goes in the package that
+  owns it.
+- **`internal/` is this module's code.** Go's internal rule keeps these packages
+  importable only from the `doorward` module. Do not move one out, and do not
+  reintroduce a root `package main` grab bag.
 - Comments explain **why**, not what. Exported identifiers get doc comments.
-- Keep the layout in the README accurate when files move.
+- Keep the layout in the README accurate when packages or files move.
 
 ## Logging
 

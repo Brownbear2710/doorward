@@ -1,4 +1,7 @@
-package main
+// Package proxy provides the prefix-preserving reverse proxy used for the
+// dashboard's proxied services. The request path is forwarded unchanged and
+// the Host header is rewritten to the target; a dead backend becomes a 502.
+package proxy
 
 import (
 	"io"
@@ -8,9 +11,9 @@ import (
 	"net/url"
 )
 
-// newProxy forwards requests to target unchanged, including the path prefix.
+// New forwards requests to target unchanged, including the path prefix.
 // The target is already validated; runtime upstream failures still become 502.
-func newProxy(target *url.URL) http.Handler {
+func New(target *url.URL) http.Handler {
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	director := proxy.Director
 	proxy.Director = func(r *http.Request) {

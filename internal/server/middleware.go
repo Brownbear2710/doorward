@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bufio"
@@ -7,7 +7,9 @@ import (
 	"net/http"
 )
 
-func withLogging(next http.Handler) http.Handler {
+// WithLogging logs one line per finished request. main wraps the Server with
+// it so the access log format stays independent of the routing code.
+func WithLogging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recorder := &statusRecorder{ResponseWriter: w}
 		next.ServeHTTP(recorder, r)

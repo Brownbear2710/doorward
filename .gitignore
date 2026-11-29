@@ -17,3 +17,6 @@ e2e/doorward_e2e*
 node_modules/
 /test-results/
 playwright-report/
+
+# AI Leftovers
+.project-manager/*

@@ -4,7 +4,9 @@ A real-browser suite for the doorward front door, written with
 [Playwright for Go](https://github.com/mxschmitt/playwright-go). It
 builds the root `doorward` binary, points it at two in-process stub backends,
 and drives headless Chromium through the dashboard, both proxies, the bare
-`/ascii` redirect, a WebSocket upgrade, and the embedded static assets.
+`/ascii` redirect, a WebSocket upgrade, the embedded static assets, and a
+dashboard editor round trip that adds a service, checks that it persists across
+a reload, and removes it again.
 
 The suite lives in its own module (`github.com/Brownbear2710/doorward/e2e`) and
 every test file carries `//go:build e2e`, so the root module stays
@@ -22,6 +24,7 @@ dependency-free and a plain `go test ./...` never compiles it.
 | `TestFileBrowserTileAndHealth` | click the `/filebrowser` tile, then `/filebrowser/health` | final URL `/filebrowser/`; body contains `STUB-FILEBROWSER`; health is `200 application/json` with `{"status":"ok"}`; stub recorded `/filebrowser/health` |
 | `TestElectricityRemainsUnmounted` | `GET /electricity` | `404` (parity with the Express dashboard) |
 | `TestStaticCSSIsServed` | `GET /css/style.css` | `200` with a `text/css` content type |
+| `TestDashboardAddsAndRemovesService` | click `#add-service`, fill `#service-name` / `#service-url` / `#service-icon`, save; later hover the new tile and click `button[data-action="remove"]`, accepting the `window.confirm` | 4 `a.btn` tiles and an `a.btn[href="/demo/"]` reading `E2E Service`; `services.json` contains `E2E Service`; a reload still shows 4 tiles; after removal 3 tiles, no `/demo/` tile, and `E2E Service` gone from `services.json` |
 
 Every test gets a fresh browser context. No test uses a fixed port: the harness
 asks the OS for a free loopback port, writes `PORT`, `FILEBROWSER_URL` and
@@ -114,7 +117,7 @@ offline once the browser is cached.
 
 ## Files
 
-- `e2e_test.go` — the eight browser tests.
+- `e2e_test.go` — the nine browser tests.
 - `harness_test.go` — `TestMain`, binary build, server lifecycle, Playwright
   startup, per-test contexts, cleanup and polling helpers.
 - `support_test.go` — assertion polling, header lookup and the concurrency-safe

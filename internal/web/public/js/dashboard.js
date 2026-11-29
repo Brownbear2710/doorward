@@ -216,12 +216,28 @@
         var saveButton = document.getElementById("service-save");
         var cancelButton = document.getElementById("service-cancel");
         var addButton = document.getElementById("add-service");
+        var filterInput = document.getElementById("service-filter");
+        var filterStatus = document.getElementById("filter-status");
+        var filterEmpty = document.getElementById("filter-empty");
+        var confirmDialog = document.getElementById("confirm-dialog");
+        var confirmTitle = document.getElementById("confirm-title");
+        var confirmMessage = document.getElementById("confirm-message");
+        var confirmStatus = document.getElementById("confirm-status");
+        var confirmCancel = document.getElementById("confirm-cancel");
+        var confirmRemove = document.getElementById("confirm-remove");
 
         // The script may be loaded on pages without the dashboard or editor.
         if (!grid || !dialog || !form || !title || !nameInput || !urlInput ||
             !iconInput || !proxyInput || !targetInput || !redirectInput || !preview || !iconChoose ||
             !iconName || !iconPicker || !iconSearch || !iconList || !iconEmpty ||
-            !statusLine || !saveButton || !cancelButton || !addButton) {
+            !statusLine || !saveButton || !cancelButton || !addButton ||
+            !confirmDialog || !confirmTitle || !confirmMessage || !confirmStatus ||
+            !confirmCancel || !confirmRemove) {
+            return;
+        }
+        // The filter bar is absent on an empty dashboard, but when it is present
+        // its status and empty-state elements must be too.
+        if (filterInput && (!filterStatus || !filterEmpty)) {
             return;
         }
 
@@ -230,6 +246,11 @@
             editTarget: null, // the API record being edited, for stale checks
             ready: false,     // false while an edit is still loading its values
             busy: false       // a fetch or PUT is in flight
+        };
+
+        var removal = {
+            target: null, // the API record awaiting confirmation
+            busy: false   // a DELETE-style PUT is in flight
         };
 
         var iconOptions = [];
@@ -417,6 +438,57 @@
             markSelectedOption(option);
             updatePreview();
             closePicker(true);
+        }
+
+        function applyFilter() {
+            if (!filterInput) {
+                return;
+            }
+            var query = filterInput.value.trim();
+            var terms = query ? query.toLowerCase().split(/\s+/) : [];
+            var tiles = grid.querySelectorAll(".tile");
+            var matches = 0;
+
+            for (var i = 0; i < tiles.length; i++) {
+                var tile = tiles[i];
+                var label = tile.querySelector("a.btn .name");
+                var haystack = ((tile.dataset.name || "") + " " +
+                    (label ? label.textContent : "")).toLowerCase();
+                var visible = true;
+                for (var t = 0; t < terms.length; t++) {
+                    if (haystack.indexOf(terms[t]) < 0) {
+                        visible = false;
+                        break;
+                    }
+                }
+                tile.hidden = !visible;
+                if (visible) {
+                    matches++;
+                }
+            }
+
+            filterStatus.textContent = terms.length
+                ? matches + " of " + tiles.length + " services"
+                : "";
+            if (terms.length && matches === 0) {
+                filterEmpty.textContent = 'No services match "' + query + '".';
+                filterEmpty.hidden = false;
+            } else {
+                filterEmpty.textContent = "";
+                filterEmpty.hidden = true;
+            }
+        }
+
+        function isEditableTarget(target) {
+            if (!target || typeof target.closest !== "function") {
+                return false;
+            }
+            if (target.isContentEditable) {
+                return true;
+            }
+            return Boolean(target.closest(
+                'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+            ));
         }
 
         function setStatus(text, tone) {
@@ -630,18 +702,66 @@
             }
         }
 
-        async function removeService(tile) {
-            if (state.busy) {
+        function resetConfirmDialog() {
+            removal.target = null;
+            removal.busy = false;
+            confirmStatus.textContent = "";
+            confirmStatus.dataset.tone = "info";
+            confirmCancel.disabled = false;
+            confirmRemove.disabled = false;
+        }
+
+        function openConfirmDialog(tile) {
+            if (state.busy || removal.busy) {
                 return;
             }
             var identity = serviceFromTile(tile);
             var name = identity.name || "this service";
-            if (!window.confirm('Remove "' + name + '" from the dashboard?')) {
+            removal.target = identity;
+            removal.busy = false;
+            confirmMessage.textContent = 'Remove "' + name + '" from the dashboard? ' +
+                "This only removes the tile; the service itself is not deleted.";
+            confirmStatus.textContent = "";
+            confirmStatus.dataset.tone = "info";
+            confirmCancel.disabled = false;
+            confirmRemove.disabled = false;
+
+            if (typeof confirmDialog.showModal === "function") {
+                if (!confirmDialog.open) {
+                    confirmDialog.showModal();
+                }
+            } else {
+                confirmDialog.setAttribute("open", "");
+            }
+            confirmCancel.focus();
+        }
+
+        function closeConfirmDialog() {
+            if (removal.busy) {
                 return;
             }
+            if (typeof confirmDialog.close === "function") {
+                confirmDialog.close();
+            } else {
+                confirmDialog.removeAttribute("open");
+                resetConfirmDialog();
+            }
+        }
 
-            setBusy(true);
+        async function confirmRemoval() {
+            if (!removal.target || removal.busy) {
+                return;
+            }
+            var identity = removal.target;
+            removal.busy = true;
+            confirmCancel.disabled = true;
+            confirmRemove.disabled = true;
+            confirmStatus.dataset.tone = "info";
+            confirmStatus.textContent = "Removing…";
+
             try {
+                // Reload the server's list first so a stale page cannot delete
+                // the wrong service or drop one added in another tab.
                 var services = await loadServices();
                 var index = findServiceIndex(services, identity);
                 if (index < 0) {
@@ -652,8 +772,11 @@
                 await putServices(next);
                 window.location.reload();
             } catch (err) {
-                window.alert("Could not remove the service:\n\n" + errorMessage(err));
-                setBusy(false);
+                confirmStatus.dataset.tone = "error";
+                confirmStatus.textContent = errorMessage(err);
+                removal.busy = false;
+                confirmCancel.disabled = false;
+                confirmRemove.disabled = false;
             }
         }
 
@@ -673,7 +796,7 @@
             if (action === "edit") {
                 beginEdit(tile);
             } else if (action === "remove") {
-                removeService(tile);
+                openConfirmDialog(tile);
             }
         });
 
@@ -688,6 +811,49 @@
                 closeEditor();
             }
         });
+
+        confirmCancel.addEventListener("click", closeConfirmDialog);
+        confirmRemove.addEventListener("click", confirmRemoval);
+
+        // Escape must not abandon an in-flight PUT; wait for the result.
+        confirmDialog.addEventListener("cancel", function (event) {
+            if (removal.busy) {
+                event.preventDefault();
+            }
+        });
+
+        confirmDialog.addEventListener("close", resetConfirmDialog);
+
+        if (filterInput) {
+            filterInput.addEventListener("input", applyFilter);
+            filterInput.addEventListener("keydown", function (event) {
+                if (event.key !== "Escape") {
+                    return;
+                }
+                event.preventDefault();
+                if (filterInput.value) {
+                    filterInput.value = "";
+                    applyFilter();
+                } else {
+                    filterInput.blur();
+                }
+            });
+
+            // A bare "/" jumps to the filter unless the user is typing in a
+            // field or editing content directly.
+            document.addEventListener("keydown", function (event) {
+                if (event.defaultPrevented || event.key !== "/" ||
+                    event.ctrlKey || event.metaKey || event.altKey ||
+                    dialog.open || confirmDialog.open) {
+                    return;
+                }
+                if (isEditableTarget(event.target)) {
+                    return;
+                }
+                event.preventDefault();
+                filterInput.focus();
+            });
+        }
 
         buildIconPicker();
 

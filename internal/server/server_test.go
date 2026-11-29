@@ -137,9 +137,26 @@ func TestDashboard(t *testing.T) {
 		"service-icon-choose",
 		"icon-picker",
 		"/js/icons.js",
+		`<link rel="stylesheet" href="/css/icons.css">`,
+		`id="service-filter"`,
+		`id="filter-status"`,
+		`id="filter-empty"`,
+		`id="confirm-dialog"`,
+		`id="confirm-title"`,
+		`id="confirm-message"`,
+		`id="confirm-status"`,
+		`id="confirm-cancel"`,
+		`id="confirm-remove"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard body is missing %q", want)
+		}
+	}
+	// Icons ship from the embedded /css/icons.css, so the page must not reach
+	// out to a CDN, and the empty state belongs only to the no-services page.
+	for _, unwanted := range []string{"cdnjs.cloudflare.com", `id="empty-state"`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("dashboard body unexpectedly contains %q", unwanted)
 		}
 	}
 }
@@ -151,9 +168,24 @@ func TestNewWithMissingServicesFileServesEmptyDashboard(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("GET / status = %d, want %d", recorder.Code, http.StatusOK)
 	}
+	body := recorder.Body.String()
+	for _, want := range []string{
+		`id="empty-state"`,
+		`id="empty-title"`,
+		"No services yet",
+		`id="add-service"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("empty dashboard body is missing %q", want)
+		}
+	}
+	// The filter bar is rendered only when there are services to filter.
+	if strings.Contains(body, `id="service-filter"`) {
+		t.Error("empty dashboard rendered the filter bar")
+	}
 	// The add tile is a button; every service tile is an <a class="btn">. With
 	// no services.json there must be none.
-	if body := recorder.Body.String(); strings.Contains(body, `class="btn"`) {
+	if strings.Contains(body, `class="btn"`) {
 		t.Error("empty dashboard rendered a service tile")
 	}
 }
@@ -262,6 +294,82 @@ func TestStaticCSS(t *testing.T) {
 	if body := recorder.Body.String(); !strings.Contains(body, "background-color: #121212") {
 		t.Errorf("style.css body does not look like the dashboard stylesheet")
 	}
+}
+
+func TestStaticIconAssets(t *testing.T) {
+	handler := mustServer(t, config.Config{})
+
+	t.Run("icons.css", func(t *testing.T) {
+		recorder := serve(t, handler, http.MethodGet, "/css/icons.css")
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("GET /css/icons.css status = %d, want %d", recorder.Code, http.StatusOK)
+		}
+		if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/css") {
+			t.Errorf("Content-Type = %q, want text/css", got)
+		}
+		body := recorder.Body.String()
+		if got := strings.Count(body, "@font-face"); got != 2 {
+			t.Errorf("@font-face blocks = %d, want 2", got)
+		}
+		for _, want := range []string{
+			`font-family: "Font Awesome 6 Free"`,
+			`font-family: "Font Awesome 6 Brands"`,
+			`.fa-solid.fa-wifi::before { content: "\f1eb"; }`,
+			`.fa-brands.fa-github::before { content: "\f09b"; }`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("icons.css is missing %q", want)
+			}
+		}
+	})
+
+	t.Run("woff2 fonts", func(t *testing.T) {
+		for _, test := range []struct {
+			name string
+			path string
+			size int
+		}{
+			{"solid", "/css/fa-solid-900.woff2", 156496},
+			{"brands", "/css/fa-brands-400.woff2", 117372},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				recorder := serve(t, handler, http.MethodGet, test.path)
+
+				if recorder.Code != http.StatusOK {
+					t.Fatalf("GET %s status = %d, want %d", test.path, recorder.Code, http.StatusOK)
+				}
+				// Builtin MIME tables differ per OS, so Static sets this itself.
+				if got, want := recorder.Header().Get("Content-Type"), "font/woff2"; got != want {
+					t.Errorf("%s Content-Type = %q, want %q", test.path, got, want)
+				}
+				body := recorder.Body.Bytes()
+				if got := len(body); got != test.size {
+					t.Errorf("%s body length = %d, want %d", test.path, got, test.size)
+				}
+				if !bytes.HasPrefix(body, []byte("wOF2")) {
+					t.Errorf("%s does not start with the wOF2 magic", test.path)
+				}
+			})
+		}
+	})
+
+	t.Run("license", func(t *testing.T) {
+		recorder := serve(t, handler, http.MethodGet, "/css/FONT-AWESOME-LICENSE.txt")
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("GET /css/FONT-AWESOME-LICENSE.txt status = %d, want %d", recorder.Code, http.StatusOK)
+		}
+		if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/plain") {
+			t.Errorf("Content-Type = %q, want text/plain", got)
+		}
+		body := recorder.Body.String()
+		for _, want := range []string{"CC BY 4.0", "SIL OFL 1.1"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("license is missing %q", want)
+			}
+		}
+	})
 }
 
 func TestStaticDirectoryIsNotFound(t *testing.T) {

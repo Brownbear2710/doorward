@@ -97,10 +97,10 @@ to `/css/`, and repeated slashes or `..` segments are cleaned with a redirect.
 - **Windows, macOS or Linux.** The binary is pure Go. The PowerShell scripts
   need PowerShell 7+ (`pwsh`), not Windows PowerShell 5.1.
 - **Backends are optional.** The dashboard, `/css` and `/js` work with no
-  backends and with no `services.json`; the grid is then empty and every
-  service prefix returns `404`. `/filebrowser` and `/ascii/` work once those
-  service entries exist and FileBrowser and Vite listen on their targets (2711
-  and 2710 in the example).
+  backends and with no `services.json`; the dashboard then shows its empty state
+  and every service prefix returns `404`. `/filebrowser` and `/ascii/` work once
+  those service entries exist and FileBrowser and Vite listen on their targets
+  (2711 and 2710 in the example).
 - **No Node.js for the server.** doorward itself needs none; PM2 is an optional
   Node tool, and Playwright/Chromium are only for the e2e suite (its scripts
   install them).
@@ -135,8 +135,9 @@ $env:PORT = "8080"
 PORT=8080 ./doorward
 ```
 
-Open <http://localhost:8080/>. On a fresh install the dashboard is empty because
-there is no `services.json`; add tiles in the dialog, or create the file before
+Open <http://localhost:8080/>. On a fresh install the dashboard shows the
+**No services yet** empty state because there is no `services.json`; use the
+**Add service** tile to create the first entry, or create the file before
 starting the server. The `/filebrowser` and `/ascii/` proxies work once those
 entries exist and FileBrowser and Vite listen on their targets (2711 and 2710 in
 the example). Press `Ctrl+C` to stop it cleanly.
@@ -233,15 +234,24 @@ no proxy routes.
 ```
 
 `name` is the tile label, `url` is absolute or root-relative, and `icon` is a
-[Font Awesome](https://fontawesome.com/) class (the dashboard loads Font Awesome
-from cdnjs). All three must be non-blank. The first three entries reproduce the
-previous deployment's tiles and routes; the fourth adds a proxied app on
-`/demo`.
+[Font Awesome](https://fontawesome.com/) class such as `fa-solid fa-folder`. All
+three must be non-blank. The first three entries reproduce the previous
+deployment's tiles and routes; the fourth adds a proxied app on `/demo`.
 
-The dashboard's icon picker writes the class for you: `fa-solid fa-<name>` for
-solid icons and `fa-brands fa-<name>` for brand icons, so adding a tile never
-requires typing a class. An existing class outside the picker's catalogue is
-shown and preserved when editing.
+Icons are served by doorward, not a CDN: `/css/icons.css` and the
+`fa-solid-900.woff2` / `fa-brands-400.woff2` webfonts are embedded in the binary
+from `internal/web/public/css/`, and the static handler serves the fonts as
+`font/woff2`, so tiles render offline. The stylesheet covers the 226 icons in
+the picker catalogue and keeps the usual class strings: `fa-solid fa-<name>` for
+solid icons and `fa-brands fa-<name>` for brands.
+
+The dashboard's icon picker writes that class for you, so adding a tile never
+requires typing one. An existing class outside the picker's catalogue is shown
+and preserved when editing, but the embedded CSS only guarantees the
+catalogue's 226 glyphs; an out-of-catalogue class has no glyph rule unless one
+is added to the stylesheet. The bundled Font Awesome Free 6.5.1 files keep their
+license in `internal/web/public/css/FONT-AWESOME-LICENSE.txt` (icons CC BY 4.0,
+fonts SIL OFL 1.1, code MIT).
 
 `proxy` and `target` are optional and must be present together:
 
@@ -421,17 +431,22 @@ The tests live beside the packages under `internal/`, so `go test ./...` runs
 them without building the binary. They use `httptest`, need no backends and bind
 no fixed ports. They cover:
 
-- dashboard rendering, content type, and the tile URLs and icons from a seeded
-  `services.json`;
+- dashboard rendering, content type, tile URLs and icons from a seeded
+  `services.json`, the embedded `/css/icons.css` link, and the absence of a CDN
+  reference;
+- the filter bar, filter status and no-match hooks, and the remove confirmation
+  dialog on a non-empty dashboard;
 - a `redirect: true` service: the bare prefix returning `301` with the query
   preserved, while its subtree forwards the path and rewrites `Host`;
 - a normal service prefix forwarding the path unchanged, including
   `/filebrowser` and its bare form;
 - `redirect` without `proxy` rejected, and the former reserved prefixes
   `/filebrowser` and `/ascii` accepted as ordinary service prefixes;
-- missing `services.json` rendering an empty dashboard;
-- `/electricity` returning `404`, static directories returning `404`, and path
-  traversal not leaking files;
+- missing `services.json` rendering the `No services yet` empty state, with no
+  filter bar and no service tiles;
+- static assets: `style.css` served as CSS, directories returning `404`, and
+  path traversal not leaking files;
+- `/electricity` returning `404`;
 - `services.json` parsing: valid, empty, malformed, `null`, incomplete, missing,
   and a broken file starting with an empty list;
 - the services API through `server.New`: adding and removing a service,
@@ -519,7 +534,7 @@ doorward/
 │   │   ├── assets.go       # go:embed, template, and static file server
 │   │   ├── index.html      # dashboard template (tile grid and editor dialog)
 │   │   └── public/
-│   │       ├── css/        # dashboard stylesheet
+│   │       ├── css/        # style.css, icons.css, webfonts, Font Awesome license
 │   │       └── js/         # dashboard editor, icon catalogue and tile controls
 │   └── server/
 │       ├── server.go       # Server, mux build, dashboard, hot swap
@@ -545,7 +560,9 @@ doorward/
 
 ## Adding a service
 
-Every service is data, including File Browser and ASCII Studio. Open the
+Every service is data, including File Browser and ASCII Studio. On a fresh
+install the dashboard shows a **No services yet** panel above the **Add
+service** tile, so the first entry needs no hand-written JSON. Open the
 dashboard, choose **Add service**, type the name and URL, and pick an icon from
 the searchable Font Awesome picker; the full class is stored automatically. To
 proxy a prefix, fill in **Prefix** and **Target origin** as well. Tick the
@@ -554,7 +571,16 @@ Studio does: the bare prefix then `301`s to `<prefix>/` with the query
 preserved, while `<prefix>/` proxies. Leave it clear, as File Browser does, to
 proxy the bare prefix too. The tile and the route work as soon as the dialog
 closes, because the save goes through `PUT /api/services` and lands in
-`services.json`. Use the buttons on a tile to edit or remove it.
+`services.json`.
+
+Once at least one service exists, a filter box appears above the grid. The
+filter narrows the tiles to matching names on each keystroke; press `/`
+anywhere outside a form field or open dialog to focus it, and press Escape to
+clear the query, or to leave the field when it is already empty. A no-match
+message appears when nothing matches. Use the edit and remove buttons on a tile
+to change it. Remove asks for confirmation in a dialog (Cancel / Remove) and
+only deletes the entry, not the backend; save and remove errors appear inline in
+the dialogs instead of a native `alert()`.
 
 A code change is only needed for a route the dashboard cannot express: an
 embedded asset or custom handler that is not a per-service reverse proxy, a

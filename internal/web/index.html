@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard :: Home</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='%233b82f6'><path d='M277.8 8.6c-12.3-11.4-31.3-11.4-43.5 0l-224 208c-9.6 9-12.8 22.9-8 35.1S18.8 272 32 272l16 0 0 176c0 35.3 28.7 64 64 64l288 0c35.3 0 64-28.7 64-64l0-176 16 0c13.2 0 25-8.1 29.8-20.3s1.6-26.2-8-35.1l-224-208zM240 320l32 0c26.5 0 48 21.5 48 48l0 96-128 0 0-96c0-26.5 21.5-48 48-48z'/></svg>">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="/css/icons.css">
     <!-- Loaded before the inline block so the page's original body/grid rules keep winning. -->
     <link rel="stylesheet" href="/css/style.css">
 
@@ -71,6 +71,31 @@
 <body>
 
     <h1>🏠 Home Network Dashboard</h1>
+
+    {{if not .Services}}
+    <section class="empty-state" id="empty-state" aria-labelledby="empty-title">
+        <svg class="empty-state-icon" viewBox="0 0 64 64" width="64" height="64" aria-hidden="true" focusable="false">
+            <rect x="8" y="12" width="48" height="34" rx="6" fill="none" stroke="currentColor" stroke-width="2.5"/>
+            <path d="M8 22h48M32 46v10M22 56h20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+            <circle cx="18" cy="17" r="1.6" fill="currentColor"/>
+            <circle cx="24" cy="17" r="1.6" fill="currentColor"/>
+            <path d="M22 38l6-8 5 5 4-6 5 9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.7"/>
+        </svg>
+        <h2 id="empty-title">No services yet</h2>
+        <p class="empty-state-text">Add your first service with the <strong>Add service</strong> tile below to start building your dashboard.</p>
+    </section>
+    {{end}}
+
+    {{if .Services}}
+    <div class="dashboard-tools">
+        <div class="filter-field">
+            <input type="search" id="service-filter" aria-label="Filter services" aria-keyshortcuts="/" placeholder="Filter services" autocomplete="off" spellcheck="false">
+            <kbd class="filter-kbd" aria-hidden="true">/</kbd>
+        </div>
+        <p class="filter-status" id="filter-status" role="status" aria-live="polite"></p>
+        <p class="filter-empty" id="filter-empty" hidden></p>
+    </div>
+    {{end}}
 
     <div class="grid" id="service-grid">
         {{range .Services}}
@@ -158,6 +183,19 @@
                 <button type="submit" class="editor-button primary" id="service-save">Save</button>
             </div>
         </form>
+    </dialog>
+
+    <dialog class="editor confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+        <div class="editor-form">
+            <h2 class="editor-title" id="confirm-title">Remove service</h2>
+            <p class="confirm-message" id="confirm-message"></p>
+            <p class="editor-status" id="confirm-status" role="status" aria-live="polite"></p>
+
+            <div class="editor-actions">
+                <button type="button" class="editor-button ghost" id="confirm-cancel">Cancel</button>
+                <button type="button" class="editor-button danger" id="confirm-remove">Remove</button>
+            </div>
+        </div>
     </dialog>
 
     <script src="/js/icons.js" defer></script>

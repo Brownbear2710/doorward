@@ -5,9 +5,10 @@ A real-browser suite for the doorward front door, written with
 builds the root `doorward` binary, writes a `services.json` with the three
 deployment services whose proxy targets are two in-process stub backends, and
 drives headless Chromium through the dashboard, both proxies, the bare `/ascii`
-redirect, a WebSocket upgrade, the embedded static assets, and two dashboard
-editor round trips: adding and removing a service, and editing ASCII Studio
-without dropping its `redirect` flag.
+redirect, a WebSocket upgrade, the embedded static assets, the self-hosted icon
+fonts, the empty intro state, tile filtering with the `/` shortcut, the styled
+remove dialog, and two dashboard editor round trips: adding and removing a
+service, and editing ASCII Studio without dropping its `redirect` flag.
 
 Every tile and proxy route is data-driven, so the suite no longer sets
 `FILEBROWSER_URL` or `ASCII_URL`; both variables are retired. The harness seeds
@@ -21,7 +22,10 @@ dependency-free and a plain `go test ./...` never compiles it.
 
 | Test | Request | Assertion |
 |---|---|---|
-| `TestDashboardShowsTiles` | `GET /` | title `Dashboard :: Home`; exactly three `a.btn` tiles with `href` `http://10.28.95.1`, `/filebrowser`, `/ascii/` (and matching names); `.tile[data-name="ASCII Studio"]` has `data-redirect="true"` and `.tile[data-name="File Browser"]` has `data-redirect="false"` |
+| `TestDashboardShowsTiles` | `GET /` | title `Dashboard :: Home`; exactly three `a.btn` tiles with `href` `http://10.28.95.1`, `/filebrowser`, `/ascii/` (and matching names); `.tile[data-name="ASCII Studio"]` has `data-redirect="true"` and `.tile[data-name="File Browser"]` has `data-redirect="false"`; no `#empty-state`; `#service-filter` is visible |
+| `TestIconsAreSelfHosted` | `GET /`; wait for `document.fonts.ready`, read the Router Admin `fa-wifi` glyph, load both families | `::before` content is a glyph; family contains `Font Awesome 6 Free`; both `document.fonts.load` calls return a face; loaded resources include `/css/icons.css`, `/css/fa-solid-900.woff2` and `/css/fa-brands-400.woff2`; no request leaves the doorward origin |
+| `TestEmptyDashboardIntro` | start with `services.json` = `[]`, `GET /`, click `#add-service` | `#empty-state` visible with `#empty-title` `No services yet`; zero `a.btn`; no `#service-filter`; `#add-service` opens `#service-editor`, and Cancel closes it |
+| `TestFilterTilesAndSlashShortcut` | press `/`, type `ascii`, fill `zzz`, press Escape; then press `/` inside `#service-name` | `/` focuses `#service-filter`; `ascii` leaves one visible `.tile` (ASCII Studio) and status `1 of 3 services`; `zzz` leaves none and shows `#filter-empty`; Escape clears and restores three tiles; `/` in the editor stays literal and keeps focus |
 | `TestASCIITileNavigates` | click the `/ascii/` tile | final URL ends `/ascii/`; body contains `STUB-ASCII` |
 | `TestASCIIAssetKeepsPrefix` | `GET /ascii/`, then `/ascii/assets/app.js` | the page executes the script tag (`window.__asciiLoaded`); asset is `200` and contains `__asciiLoaded`; the ASCII stub recorded exactly `/ascii/assets/app.js` |
 | `TestBareASCIIRedirectPreservesQuery` | `GET /ascii?x=1` | lands on `/ascii/?x=1` (301 followed, query preserved) and renders `STUB-ASCII` |
@@ -29,17 +33,18 @@ dependency-free and a plain `go test ./...` never compiles it.
 | `TestFileBrowserTileAndHealth` | click the `/filebrowser` tile, then `/filebrowser/health` | final URL `/filebrowser/`; body contains `STUB-FILEBROWSER`; health is `200 application/json` with `{"status":"ok"}`; stub recorded `/filebrowser/health` |
 | `TestElectricityRemainsUnmounted` | `GET /electricity` | `404` (parity with the Express dashboard) |
 | `TestStaticCSSIsServed` | `GET /css/style.css` | `200` with a `text/css` content type |
-| `TestDashboardAddsAndRemovesService` | click `#add-service`, fill name/URL, open `#service-icon-choose`, search `flask`, pick `.icon-option[data-icon="fa-solid fa-flask"]`, save; then remove via the tile action | `#service-icon` = `fa-solid fa-flask`; 4 `a.btn` tiles and an `a.btn[href="/demo/"]` reading `E2E Service`; `services.json` contains `E2E Service` and `"icon": "fa-solid fa-flask"`; a reload still shows 4 tiles; after removal 3 tiles, no `/demo/` tile, and `E2E Service` gone from `services.json` |
+| `TestDashboardAddsAndRemovesService` | click `#add-service`, fill name/URL, open `#service-icon-choose`, search `flask`, pick `.icon-option[data-icon="fa-solid fa-flask"]`, save; then remove via the tile action and `#confirm-dialog` | `#service-icon` = `fa-solid fa-flask`; 4 `a.btn` tiles and an `a.btn[href="/demo/"]` reading `E2E Service`; `services.json` contains `E2E Service` and `"icon": "fa-solid fa-flask"`; a reload still shows 4 tiles; Cancel in `#confirm-dialog` keeps all 4; `#confirm-remove` yields 3 tiles, no `/demo/` tile, and `E2E Service` gone from `services.json` |
 | `TestEditingASCIIKeepsRedirect` | hover `.tile[data-name="ASCII Studio"]`, click `button[data-action="edit"]`, wait for `#service-save`, verify `#service-redirect`, save; then `GET /ascii?x=1` without following redirects | `#service-redirect` is checked; 3 `a.btn` tiles after the reload; `services.json` still has `"redirect": true`, `"proxy": "/ascii"` and the ASCII stub target; `GET /ascii?x=1` is `301` with `Location: /ascii/?x=1` |
 
 Every test gets a fresh browser context. No test uses a fixed port: the harness
 asks the OS for a free loopback port and writes `PORT` into the child
 environment. Before each start it also writes `services.json` next to the test
 binary with the three deployment services (Router Admin, File Browser, ASCII
-Studio), using the stub origins as proxy targets; the retired `FILEBROWSER_URL`
-and `ASCII_URL` variables are not used. Cleanup kills the process tree
-(`taskkill /T /F` on Windows, `Kill` elsewhere). Port 80, pm2 and the live
-`filebrowser-q` / `ascii-studio` processes are never touched.
+Studio), using the stub origins as proxy targets; the empty-state test instead
+writes `[]` through `startDoorwardWithSeed`, so the server renders its intro.
+The retired `FILEBROWSER_URL` and `ASCII_URL` variables are not used. Cleanup
+kills the process tree (`taskkill /T /F` on Windows, `Kill` elsewhere). Port 80,
+pm2 and the live `filebrowser-q` / `ascii-studio` processes are never touched.
 
 ## Why stub backends?
 
@@ -63,9 +68,12 @@ as a real install.
 Both stubs record every request path (mutex-guarded slice), which is how the
 tests prove the prefix arrived without being stripped or rewritten.
 
-The dashboard's Font Awesome stylesheet is requested from
-`cdnjs.cloudflare.com`; the harness aborts that route so the suite is hermetic
-and never waits on the internet once the browser is installed.
+The dashboard is self-contained: `/css/icons.css` and the two local woff2 fonts
+are served from doorward itself, and the page makes no third-party request. The
+harness installs a same-origin route guard on every page, continuing only
+`base`, `base/...` and `data:` URLs and aborting the rest, so the suite stays
+hermetic and never waits on the internet once the browser is installed.
+`TestIconsAreSelfHosted` fails if any request leaves the origin.
 
 ## Commands
 
@@ -128,7 +136,7 @@ offline once the browser is cached.
 
 ## Files
 
-- `e2e_test.go` — the ten browser tests.
+- `e2e_test.go` — the thirteen browser tests.
 - `harness_test.go` — `TestMain`, binary build, server lifecycle, Playwright
   startup, per-test contexts, cleanup and polling helpers.
 - `support_test.go` — assertion polling, header lookup and the concurrency-safe

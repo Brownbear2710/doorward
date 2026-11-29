@@ -1,0 +1,263 @@
+/*
+ * Font Awesome Free 6.5.1 - generated from the official metadata/icons.json.
+ * Do not edit by hand; regenerate from icons.js and the Font Awesome 6.5.1 metadata.
+ * Icons: CC BY 4.0, fonts: SIL OFL 1.1, code: MIT.
+ * License: FONT-AWESOME-LICENSE.txt alongside this file.
+ */
+
+@font-face {
+    font-family: "Font Awesome 6 Free";
+    font-style: normal;
+    font-weight: 900;
+    font-display: block;
+    src: url("fa-solid-900.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "Font Awesome 6 Brands";
+    font-style: normal;
+    font-weight: 400;
+    font-display: block;
+    src: url("fa-brands-400.woff2") format("woff2");
+}
+
+.fa-solid,
+.fa-brands {
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-font-smoothing: antialiased;
+    display: var(--fa-display, inline-block);
+    font-style: normal;
+    font-variant: normal;
+    line-height: 1;
+    text-rendering: auto;
+}
+
+.fa-solid { font-family: "Font Awesome 6 Free"; font-weight: 900; }
+.fa-brands { font-family: "Font Awesome 6 Brands"; font-weight: 400; }
+
+.fa-solid.fa-wifi::before { content: "\f1eb"; }
+.fa-solid.fa-house::before { content: "\f015"; }
+.fa-solid.fa-folder::before { content: "\f07b"; }
+.fa-solid.fa-file::before { content: "\f15b"; }
+.fa-solid.fa-server::before { content: "\f233"; }
+.fa-solid.fa-globe::before { content: "\f0ac"; }
+.fa-solid.fa-link::before { content: "\f0c1"; }
+.fa-solid.fa-cloud::before { content: "\f0c2"; }
+.fa-solid.fa-database::before { content: "\f1c0"; }
+.fa-solid.fa-terminal::before { content: "\f120"; }
+.fa-solid.fa-font::before { content: "\f031"; }
+.fa-solid.fa-gear::before { content: "\f013"; }
+.fa-solid.fa-star::before { content: "\f005"; }
+.fa-solid.fa-heart::before { content: "\f004"; }
+.fa-solid.fa-magnifying-glass::before { content: "\f002"; }
+.fa-solid.fa-download::before { content: "\f019"; }
+.fa-solid.fa-upload::before { content: "\f093"; }
+.fa-solid.fa-play::before { content: "\f04b"; }
+.fa-solid.fa-tv::before { content: "\f26c"; }
+.fa-solid.fa-shield-halved::before { content: "\f3ed"; }
+.fa-solid.fa-chart-line::before { content: "\f201"; }
+.fa-solid.fa-network-wired::before { content: "\f6ff"; }
+.fa-solid.fa-ethernet::before { content: "\f796"; }
+.fa-solid.fa-tower-broadcast::before { content: "\f519"; }
+.fa-solid.fa-tower-cell::before { content: "\e585"; }
+.fa-solid.fa-signal::before { content: "\f012"; }
+.fa-solid.fa-satellite-dish::before { content: "\f7c0"; }
+.fa-solid.fa-hard-drive::before { content: "\f0a0"; }
+.fa-solid.fa-microchip::before { content: "\f2db"; }
+.fa-solid.fa-memory::before { content: "\f538"; }
+.fa-solid.fa-laptop::before { content: "\f109"; }
+.fa-solid.fa-desktop::before { content: "\f390"; }
+.fa-solid.fa-mobile-screen::before { content: "\f3cf"; }
+.fa-solid.fa-tablet-screen-button::before { content: "\f3fa"; }
+.fa-solid.fa-keyboard::before { content: "\f11c"; }
+.fa-solid.fa-computer-mouse::before { content: "\f8cc"; }
+.fa-solid.fa-headphones::before { content: "\f025"; }
+.fa-solid.fa-volume-high::before { content: "\f028"; }
+.fa-solid.fa-print::before { content: "\f02f"; }
+.fa-solid.fa-camera::before { content: "\f030"; }
+.fa-solid.fa-video::before { content: "\f03d"; }
+.fa-solid.fa-gamepad::before { content: "\f11b"; }
+.fa-solid.fa-plug::before { content: "\f1e6"; }
+.fa-solid.fa-power-off::before { content: "\f011"; }
+.fa-solid.fa-fan::before { content: "\f863"; }
+.fa-solid.fa-temperature-high::before { content: "\f769"; }
+.fa-solid.fa-gauge-high::before { content: "\f625"; }
+.fa-solid.fa-table-columns::before { content: "\f0db"; }
+.fa-solid.fa-arrows-rotate::before { content: "\f021"; }
+.fa-solid.fa-clock-rotate-left::before { content: "\f1da"; }
+.fa-solid.fa-cloud-arrow-up::before { content: "\f0ee"; }
+.fa-solid.fa-music::before { content: "\f001"; }
+.fa-solid.fa-film::before { content: "\f008"; }
+.fa-solid.fa-image::before { content: "\f03e"; }
+.fa-solid.fa-photo-film::before { content: "\f87c"; }
+.fa-solid.fa-clapperboard::before { content: "\e131"; }
+.fa-solid.fa-book::before { content: "\f02d"; }
+.fa-solid.fa-newspaper::before { content: "\f1ea"; }
+.fa-solid.fa-podcast::before { content: "\f2ce"; }
+.fa-solid.fa-rss::before { content: "\f09e"; }
+.fa-solid.fa-radio::before { content: "\f8d7"; }
+.fa-solid.fa-satellite::before { content: "\f7bf"; }
+.fa-solid.fa-microphone::before { content: "\f130"; }
+.fa-solid.fa-headset::before { content: "\f590"; }
+.fa-solid.fa-pause::before { content: "\f04c"; }
+.fa-solid.fa-forward-step::before { content: "\f051"; }
+.fa-solid.fa-backward-step::before { content: "\f048"; }
+.fa-solid.fa-shuffle::before { content: "\f074"; }
+.fa-solid.fa-repeat::before { content: "\f363"; }
+.fa-solid.fa-list::before { content: "\f03a"; }
+.fa-solid.fa-folder-open::before { content: "\f07c"; }
+.fa-solid.fa-file-lines::before { content: "\f15c"; }
+.fa-solid.fa-file-code::before { content: "\f1c9"; }
+.fa-solid.fa-file-pdf::before { content: "\f1c1"; }
+.fa-solid.fa-file-image::before { content: "\f1c5"; }
+.fa-solid.fa-file-video::before { content: "\f1c8"; }
+.fa-solid.fa-file-audio::before { content: "\f1c7"; }
+.fa-solid.fa-file-zipper::before { content: "\f1c6"; }
+.fa-solid.fa-box::before { content: "\f466"; }
+.fa-solid.fa-boxes-stacked::before { content: "\f468"; }
+.fa-solid.fa-cube::before { content: "\f1b2"; }
+.fa-solid.fa-cubes::before { content: "\f1b3"; }
+.fa-solid.fa-layer-group::before { content: "\f5fd"; }
+.fa-solid.fa-sitemap::before { content: "\f0e8"; }
+.fa-solid.fa-diagram-project::before { content: "\f542"; }
+.fa-solid.fa-chart-pie::before { content: "\f200"; }
+.fa-solid.fa-chart-column::before { content: "\e0e3"; }
+.fa-solid.fa-table::before { content: "\f0ce"; }
+.fa-solid.fa-calculator::before { content: "\f1ec"; }
+.fa-solid.fa-clipboard::before { content: "\f328"; }
+.fa-solid.fa-tag::before { content: "\f02b"; }
+.fa-solid.fa-bookmark::before { content: "\f02e"; }
+.fa-solid.fa-eye::before { content: "\f06e"; }
+.fa-solid.fa-code::before { content: "\f121"; }
+.fa-solid.fa-code-branch::before { content: "\f126"; }
+.fa-solid.fa-bug::before { content: "\f188"; }
+.fa-solid.fa-flask::before { content: "\f0c3"; }
+.fa-solid.fa-vial::before { content: "\f492"; }
+.fa-solid.fa-atom::before { content: "\f5d2"; }
+.fa-solid.fa-dna::before { content: "\f471"; }
+.fa-solid.fa-brain::before { content: "\f5dc"; }
+.fa-solid.fa-robot::before { content: "\f544"; }
+.fa-solid.fa-rocket::before { content: "\f135"; }
+.fa-solid.fa-screwdriver-wrench::before { content: "\f7d9"; }
+.fa-solid.fa-hammer::before { content: "\f6e3"; }
+.fa-solid.fa-lock::before { content: "\f023"; }
+.fa-solid.fa-key::before { content: "\f084"; }
+.fa-solid.fa-fingerprint::before { content: "\f577"; }
+.fa-solid.fa-bell::before { content: "\f0f3"; }
+.fa-solid.fa-calendar::before { content: "\f133"; }
+.fa-solid.fa-clock::before { content: "\f017"; }
+.fa-solid.fa-circle-check::before { content: "\f058"; }
+.fa-solid.fa-circle-xmark::before { content: "\f057"; }
+.fa-solid.fa-triangle-exclamation::before { content: "\f071"; }
+.fa-solid.fa-circle-question::before { content: "\f059"; }
+.fa-solid.fa-ban::before { content: "\f05e"; }
+.fa-solid.fa-trash-can::before { content: "\f2ed"; }
+.fa-solid.fa-pen::before { content: "\f304"; }
+.fa-solid.fa-copy::before { content: "\f0c5"; }
+.fa-solid.fa-scissors::before { content: "\f0c4"; }
+.fa-solid.fa-paperclip::before { content: "\f0c6"; }
+.fa-solid.fa-building::before { content: "\f1ad"; }
+.fa-solid.fa-warehouse::before { content: "\f494"; }
+.fa-solid.fa-store::before { content: "\f54e"; }
+.fa-solid.fa-industry::before { content: "\f275"; }
+.fa-solid.fa-door-open::before { content: "\f52b"; }
+.fa-solid.fa-couch::before { content: "\f4b8"; }
+.fa-solid.fa-bed::before { content: "\f236"; }
+.fa-solid.fa-bath::before { content: "\f2cd"; }
+.fa-solid.fa-lightbulb::before { content: "\f0eb"; }
+.fa-solid.fa-bolt::before { content: "\f0e7"; }
+.fa-solid.fa-fire::before { content: "\f06d"; }
+.fa-solid.fa-water::before { content: "\f773"; }
+.fa-solid.fa-droplet::before { content: "\f043"; }
+.fa-solid.fa-leaf::before { content: "\f06c"; }
+.fa-solid.fa-tree::before { content: "\f1bb"; }
+.fa-solid.fa-sun::before { content: "\f185"; }
+.fa-solid.fa-moon::before { content: "\f186"; }
+.fa-solid.fa-cloud-sun::before { content: "\f6c4"; }
+.fa-solid.fa-snowflake::before { content: "\f2dc"; }
+.fa-solid.fa-wind::before { content: "\f72e"; }
+.fa-solid.fa-umbrella::before { content: "\f0e9"; }
+.fa-solid.fa-location-dot::before { content: "\f3c5"; }
+.fa-solid.fa-map::before { content: "\f279"; }
+.fa-solid.fa-car::before { content: "\f1b9"; }
+.fa-solid.fa-bus::before { content: "\f207"; }
+.fa-solid.fa-train::before { content: "\f238"; }
+.fa-solid.fa-bicycle::before { content: "\f206"; }
+.fa-solid.fa-person-walking::before { content: "\f554"; }
+.fa-solid.fa-plane::before { content: "\f072"; }
+.fa-solid.fa-ship::before { content: "\f21a"; }
+.fa-solid.fa-truck::before { content: "\f0d1"; }
+.fa-solid.fa-motorcycle::before { content: "\f21c"; }
+.fa-solid.fa-user::before { content: "\f007"; }
+.fa-solid.fa-users::before { content: "\f0c0"; }
+.fa-solid.fa-people-group::before { content: "\e533"; }
+.fa-solid.fa-address-card::before { content: "\f2bb"; }
+.fa-solid.fa-id-card::before { content: "\f2c2"; }
+.fa-solid.fa-handshake::before { content: "\f2b5"; }
+.fa-solid.fa-envelope::before { content: "\f0e0"; }
+.fa-solid.fa-comment::before { content: "\f075"; }
+.fa-solid.fa-phone::before { content: "\f095"; }
+.fa-solid.fa-walkie-talkie::before { content: "\f8ef"; }
+.fa-solid.fa-ghost::before { content: "\f6e2"; }
+.fa-solid.fa-skull::before { content: "\f54c"; }
+.fa-solid.fa-mask::before { content: "\f6fa"; }
+.fa-solid.fa-dragon::before { content: "\f6d5"; }
+.fa-solid.fa-dice::before { content: "\f522"; }
+.fa-solid.fa-chess::before { content: "\f439"; }
+.fa-solid.fa-puzzle-piece::before { content: "\f12e"; }
+.fa-solid.fa-gift::before { content: "\f06b"; }
+.fa-solid.fa-crown::before { content: "\f521"; }
+.fa-solid.fa-gem::before { content: "\f3a5"; }
+.fa-solid.fa-trophy::before { content: "\f091"; }
+.fa-solid.fa-medal::before { content: "\f5a2"; }
+.fa-solid.fa-wand-magic-sparkles::before { content: "\e2ca"; }
+.fa-solid.fa-mug-hot::before { content: "\f7b6"; }
+.fa-solid.fa-mug-saucer::before { content: "\f0f4"; }
+.fa-solid.fa-beer-mug-empty::before { content: "\f0fc"; }
+.fa-solid.fa-wine-glass::before { content: "\f4e3"; }
+.fa-solid.fa-utensils::before { content: "\f2e7"; }
+.fa-solid.fa-burger::before { content: "\f805"; }
+.fa-solid.fa-pizza-slice::before { content: "\f818"; }
+.fa-solid.fa-ice-cream::before { content: "\f810"; }
+.fa-solid.fa-cake-candles::before { content: "\f1fd"; }
+.fa-solid.fa-cookie::before { content: "\f563"; }
+.fa-solid.fa-candy-cane::before { content: "\f786"; }
+.fa-solid.fa-paw::before { content: "\f1b0"; }
+.fa-solid.fa-fish::before { content: "\f578"; }
+.fa-solid.fa-cat::before { content: "\f6be"; }
+.fa-solid.fa-dog::before { content: "\f6d3"; }
+.fa-solid.fa-horse::before { content: "\f6f0"; }
+.fa-solid.fa-feather::before { content: "\f52d"; }
+.fa-solid.fa-spider::before { content: "\f717"; }
+.fa-solid.fa-apple-whole::before { content: "\f5d1"; }
+.fa-solid.fa-carrot::before { content: "\f787"; }
+.fa-solid.fa-egg::before { content: "\f7fb"; }
+.fa-solid.fa-bread-slice::before { content: "\f7ec"; }
+.fa-solid.fa-pepper-hot::before { content: "\f816"; }
+.fa-brands.fa-github::before { content: "\f09b"; }
+.fa-brands.fa-gitlab::before { content: "\f296"; }
+.fa-brands.fa-docker::before { content: "\f395"; }
+.fa-brands.fa-linux::before { content: "\f17c"; }
+.fa-brands.fa-windows::before { content: "\f17a"; }
+.fa-brands.fa-apple::before { content: "\f179"; }
+.fa-brands.fa-android::before { content: "\f17b"; }
+.fa-brands.fa-chrome::before { content: "\f268"; }
+.fa-brands.fa-firefox::before { content: "\f269"; }
+.fa-brands.fa-edge::before { content: "\f282"; }
+.fa-brands.fa-steam::before { content: "\f1b6"; }
+.fa-brands.fa-youtube::before { content: "\f167"; }
+.fa-brands.fa-spotify::before { content: "\f1bc"; }
+.fa-brands.fa-reddit::before { content: "\f1a1"; }
+.fa-brands.fa-discord::before { content: "\f392"; }
+.fa-brands.fa-whatsapp::before { content: "\f232"; }
+.fa-brands.fa-telegram::before { content: "\f2c6"; }
+.fa-brands.fa-x-twitter::before { content: "\e61b"; }
+.fa-brands.fa-mastodon::before { content: "\f4f6"; }
+.fa-brands.fa-python::before { content: "\f3e2"; }
+.fa-brands.fa-js::before { content: "\f3b8"; }
+.fa-brands.fa-node-js::before { content: "\f3d3"; }
+.fa-brands.fa-react::before { content: "\f41b"; }
+.fa-brands.fa-npm::before { content: "\f3d4"; }
+.fa-brands.fa-golang::before { content: "\e40f"; }
+.fa-brands.fa-wordpress::before { content: "\f19a"; }
+.fa-brands.fa-raspberry-pi::before { content: "\f7bb"; }

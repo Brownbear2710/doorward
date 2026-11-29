@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -32,6 +33,14 @@ func TestDashboardShowsTiles(t *testing.T) {
 	tiles := page.Locator("a.btn")
 	if err := expect.Locator(tiles).ToHaveCount(3); err != nil {
 		t.Fatal(err)
+	}
+
+	// A seeded dashboard hides the intro and shows the live filter.
+	if err := expect.Locator(page.Locator("#empty-state")).ToHaveCount(0); err != nil {
+		t.Fatalf("#empty-state on a seeded dashboard: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#service-filter")).ToBeVisible(); err != nil {
+		t.Fatalf("#service-filter on a seeded dashboard: %v", err)
 	}
 
 	for i, want := range []struct{ href, name string }{
@@ -58,6 +67,248 @@ func TestDashboardShowsTiles(t *testing.T) {
 		if err := expect.Locator(tile).ToHaveAttribute("data-redirect", want.redirect); err != nil {
 			t.Fatalf("%s data-redirect: %v", want.name, err)
 		}
+	}
+}
+
+// TestIconsAreSelfHosted proves the dashboard ships its icon stylesheet and
+// both woff2 fonts, and that no request leaves the doorward origin.
+func TestIconsAreSelfHosted(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorward(t, fb, ascii)
+	page := newPage(t, srv.base)
+
+	var mu sync.Mutex
+	var external []string
+	page.OnRequest(func(request playwright.Request) {
+		u := request.URL()
+		if u == srv.base || strings.HasPrefix(u, srv.base+"/") || strings.HasPrefix(u, "data:") {
+			return
+		}
+		mu.Lock()
+		external = append(external, u)
+		mu.Unlock()
+	})
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	value, err := page.Evaluate(`async () => {
+		await document.fonts.ready;
+		const tile = document.querySelector('.tile[data-name="Router Admin"]');
+		const icon = tile ? tile.querySelector("a.btn i.icon") : null;
+		if (!icon) {
+			return { error: "Router Admin tile icon not found" };
+		}
+		const content = getComputedStyle(icon, "::before").content;
+		const fontFamily = getComputedStyle(icon).fontFamily;
+		const solid = await document.fonts.load('900 16px "Font Awesome 6 Free"');
+
+		// The brand font is not used by the seeded tiles, so render a temporary
+		// brand glyph and wait for its face too.
+		const brand = document.createElement("i");
+		brand.className = "fa-brands fa-github";
+		brand.setAttribute("aria-hidden", "true");
+		document.body.appendChild(brand);
+		const brands = await document.fonts.load('400 16px "Font Awesome 6 Brands"');
+		brand.remove();
+
+		const resources = performance.getEntriesByType("resource").map((entry) => entry.name);
+		return {
+			content: content,
+			fontFamily: fontFamily,
+			solidFaces: solid.length,
+			brandFaces: brands.length,
+			resources: resources
+		};
+	}`)
+	if err != nil {
+		t.Fatalf("inspect the icon fonts: %v", err)
+	}
+
+	result, ok := value.(map[string]interface{})
+	if !ok {
+		t.Fatalf("icon probe returned %T, want an object", value)
+	}
+	if msg, _ := result["error"].(string); msg != "" {
+		t.Fatal(msg)
+	}
+
+	content, _ := result["content"].(string)
+	switch content {
+	case "", "none", "normal":
+		t.Fatalf("fa-wifi ::before content = %q, want a glyph rule", content)
+	}
+
+	family, _ := result["fontFamily"].(string)
+	if !strings.Contains(family, "Font Awesome 6 Free") {
+		t.Fatalf("fa-wifi font-family = %q, want Font Awesome 6 Free", family)
+	}
+
+	if faces, ok := intValue(result["solidFaces"]); !ok || faces < 1 {
+		t.Fatalf("document.fonts.load for Font Awesome 6 Free returned %v faces, want at least 1", result["solidFaces"])
+	}
+	if faces, ok := intValue(result["brandFaces"]); !ok || faces < 1 {
+		t.Fatalf("document.fonts.load for Font Awesome 6 Brands returned %v faces, want at least 1", result["brandFaces"])
+	}
+
+	entries, _ := result["resources"].([]interface{})
+	var loaded []string
+	for _, entry := range entries {
+		if name, ok := entry.(string); ok {
+			loaded = append(loaded, name)
+		}
+	}
+	for _, want := range []string{"/css/icons.css", "/css/fa-solid-900.woff2", "/css/fa-brands-400.woff2"} {
+		found := false
+		for _, name := range loaded {
+			if strings.Contains(name, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("loaded resources %v do not include %s; the dashboard is not self-hosted", loaded, want)
+		}
+	}
+
+	mu.Lock()
+	outside := append([]string(nil), external...)
+	mu.Unlock()
+	if len(outside) != 0 {
+		t.Fatalf("dashboard requested external resources: %v", outside)
+	}
+}
+
+// TestEmptyDashboardIntro covers the first-run dashboard: an empty service list
+// renders the intro, hides the filter, and sends Add service to the editor.
+func TestEmptyDashboardIntro(t *testing.T) {
+	srv := startDoorwardWithSeed(t, []seedService{})
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	if err := expect.Locator(page.Locator("#empty-state")).ToBeVisible(); err != nil {
+		t.Fatalf("#empty-state: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#empty-title")).ToHaveText("No services yet"); err != nil {
+		t.Fatalf("#empty-title: %v", err)
+	}
+	if err := expect.Locator(page.Locator("a.btn")).ToHaveCount(0); err != nil {
+		t.Fatalf("empty dashboard tiles: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#service-filter")).ToHaveCount(0); err != nil {
+		t.Fatalf("#service-filter on an empty dashboard: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#add-service")).ToBeVisible(); err != nil {
+		t.Fatalf("#add-service: %v", err)
+	}
+
+	if err := page.Locator("#add-service").Click(); err != nil {
+		t.Fatalf("click add service: %v", err)
+	}
+	editor := page.Locator("#service-editor")
+	if err := expect.Locator(editor).ToBeVisible(); err != nil {
+		t.Fatalf("#service-editor after add service: %v", err)
+	}
+
+	if err := page.Locator("#service-cancel").Click(); err != nil {
+		t.Fatalf("close the empty-state editor: %v", err)
+	}
+	if err := expect.Locator(editor).ToBeHidden(); err != nil {
+		t.Fatalf("#service-editor after cancel: %v", err)
+	}
+}
+
+// TestFilterTilesAndSlashShortcut covers live filtering, the "/" shortcut and
+// Escape clearing, plus "/" staying literal inside an editor field.
+func TestFilterTilesAndSlashShortcut(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorward(t, fb, ascii)
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	if err := page.Keyboard().Press("/"); err != nil {
+		t.Fatalf("press /: %v", err)
+	}
+	waitFor(t, `"/" to focus #service-filter`, func() bool {
+		id, err := page.Evaluate(`() => document.activeElement ? document.activeElement.id : ""`)
+		return err == nil && id == "service-filter"
+	})
+
+	if err := page.Keyboard().Type("ascii"); err != nil {
+		t.Fatalf("type ascii in the filter: %v", err)
+	}
+	visible := page.Locator(".tile:not([hidden])")
+	if err := expect.Locator(visible).ToHaveCount(1); err != nil {
+		t.Fatalf("visible tiles after typing ascii: %v", err)
+	}
+	if err := expect.Locator(visible).ToHaveAttribute("data-name", "ASCII Studio"); err != nil {
+		t.Fatalf("visible tile after typing ascii: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#filter-status")).ToHaveText("1 of 3 services"); err != nil {
+		t.Fatalf("#filter-status after typing ascii: %v", err)
+	}
+
+	filter := page.Locator("#service-filter")
+	if err := filter.Fill("zzz"); err != nil {
+		t.Fatalf("fill the filter with zzz: %v", err)
+	}
+	if err := expect.Locator(visible).ToHaveCount(0); err != nil {
+		t.Fatalf("visible tiles after zzz: %v", err)
+	}
+	filterEmpty := page.Locator("#filter-empty")
+	if err := expect.Locator(filterEmpty).ToBeVisible(); err != nil {
+		t.Fatalf("#filter-empty after zzz: %v", err)
+	}
+	if err := expect.Locator(filterEmpty).ToContainText("zzz"); err != nil {
+		t.Fatalf("#filter-empty text after zzz: %v", err)
+	}
+
+	if err := page.Keyboard().Press("Escape"); err != nil {
+		t.Fatalf("press Escape in the filter: %v", err)
+	}
+	if err := expect.Locator(visible).ToHaveCount(3); err != nil {
+		t.Fatalf("visible tiles after Escape: %v", err)
+	}
+	if err := expect.Locator(filterEmpty).ToBeHidden(); err != nil {
+		t.Fatalf("#filter-empty after Escape: %v", err)
+	}
+	if value, err := filter.InputValue(); err != nil || value != "" {
+		t.Fatalf("#service-filter after Escape = %q, %v; want empty", value, err)
+	}
+
+	// A "/" typed inside an editor field belongs to the field: the shortcut must
+	// not steal focus or swallow the character.
+	if err := page.Locator("#add-service").Click(); err != nil {
+		t.Fatalf("open add service: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#service-editor")).ToBeVisible(); err != nil {
+		t.Fatalf("#service-editor after add service: %v", err)
+	}
+	name := page.Locator("#service-name")
+	if err := name.Press("/"); err != nil {
+		t.Fatalf("press / in #service-name: %v", err)
+	}
+	if value, err := name.InputValue(); err != nil || value != "/" {
+		t.Fatalf("#service-name after / = %q, %v; want /", value, err)
+	}
+	id, err := page.Evaluate(`() => document.activeElement ? document.activeElement.id : ""`)
+	if err != nil {
+		t.Fatalf("read the active element after /: %v", err)
+	}
+	if id != "service-name" {
+		t.Fatalf("active element after / in the editor = %q, want service-name", id)
+	}
+	if err := page.Locator("#service-cancel").Click(); err != nil {
+		t.Fatalf("cancel the filter test editor: %v", err)
 	}
 }
 
@@ -460,18 +711,40 @@ func TestDashboardAddsAndRemovesService(t *testing.T) {
 		t.Fatalf("tile after reload: %v", err)
 	}
 
-	// window.confirm gates removal; accepting it lets the PUT and reload run.
-	page.OnDialog(func(dialog playwright.Dialog) {
-		if err := dialog.Accept(); err != nil {
-			t.Errorf("accept remove confirmation: %v", err)
-		}
-	})
+	// The remove button opens dialog#confirm-dialog. Cancel must leave the tile
+	// alone; Remove performs the PUT and reload.
 	tile := page.Locator(`.tile[data-name="E2E Service"]`)
-	if err := tile.Hover(); err != nil {
-		t.Fatalf("hover new tile: %v", err)
+	removeButton := tile.Locator(`button[data-action="remove"]`)
+	confirm := page.Locator("#confirm-dialog")
+	openRemove := func() {
+		if err := tile.Hover(); err != nil {
+			t.Fatalf("hover new tile: %v", err)
+		}
+		if err := removeButton.Click(); err != nil {
+			t.Fatalf("click remove on new tile: %v", err)
+		}
+		if err := expect.Locator(confirm).ToBeVisible(); err != nil {
+			t.Fatalf("#confirm-dialog after remove: %v", err)
+		}
 	}
-	if err := tile.Locator(`button[data-action="remove"]`).Click(); err != nil {
-		t.Fatalf("click remove on new tile: %v", err)
+
+	openRemove()
+	if err := expect.Locator(page.Locator("#confirm-message")).ToContainText("E2E Service"); err != nil {
+		t.Fatalf("#confirm-message: %v", err)
+	}
+	if err := page.Locator("#confirm-cancel").Click(); err != nil {
+		t.Fatalf("cancel the remove dialog: %v", err)
+	}
+	if err := expect.Locator(confirm).ToBeHidden(); err != nil {
+		t.Fatalf("#confirm-dialog after cancel: %v", err)
+	}
+	if err := expect.Locator(tiles).ToHaveCount(4); err != nil {
+		t.Fatalf("tile count after cancelling remove: %v", err)
+	}
+
+	openRemove()
+	if err := page.Locator("#confirm-remove").Click(); err != nil {
+		t.Fatalf("confirm remove: %v", err)
 	}
 	if err := expect.Locator(tiles).ToHaveCount(3); err != nil {
 		t.Fatalf("tile count after remove: %v", err)
@@ -486,6 +759,19 @@ func TestDashboardAddsAndRemovesService(t *testing.T) {
 	}
 	if strings.Contains(string(data), "E2E Service") {
 		t.Fatalf("%s after remove = %s, want E2E Service gone", path, data)
+	}
+}
+
+// intValue normalises a numeric page value: Playwright returns integral JS
+// numbers as int and fractions as float64.
+func intValue(value interface{}) (int, bool) {
+	switch n := value.(type) {
+	case int:
+		return n, true
+	case float64:
+		return int(n), true
+	default:
+		return 0, false
 	}
 }
 

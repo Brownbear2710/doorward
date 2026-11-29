@@ -37,6 +37,11 @@ func Static() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		// Go's builtin MIME table lacks .woff2 on Linux; sniffing would label
+		// the font application/octet-stream, so set the type explicitly.
+		if strings.HasSuffix(r.URL.Path, ".woff2") {
+			w.Header().Set("Content-Type", "font/woff2")
+		}
 		publicServer.ServeHTTP(w, r)
 	})
 }

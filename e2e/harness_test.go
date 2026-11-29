@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,9 +100,10 @@ type doorward struct {
 	base string
 }
 
-// seedService mirrors the JSON shape services.json stores. The harness writes
-// the deployment's three services before every start, so the routes under test
-// are exactly the data-driven ones a live install would load.
+// seedService mirrors the JSON shape services.json stores. The harness normally
+// writes the deployment's three services before each start, so the routes under
+// test are the data-driven ones a live install would load; a test that needs a
+// different list passes its own seed, and the empty-state test uses [].
 type seedService struct {
 	Name     string `json:"name"`
 	URL      string `json:"url"`
@@ -111,13 +113,10 @@ type seedService struct {
 	Redirect bool   `json:"redirect,omitempty"`
 }
 
-// writeServicesSeed persists the three deployment services next to the binary,
-// with the in-process stubs as proxy targets. Each startDoorward call rewrites
-// it, so one test's edits never leak into the next test.
-func writeServicesSeed(t *testing.T, fb, ascii *stub) {
-	t.Helper()
-
-	seed := []seedService{
+// deploymentSeed is the service list a live install would load: the three
+// deployment tiles, with the in-process stubs as proxy targets.
+func deploymentSeed(fb, ascii *stub) []seedService {
+	return []seedService{
 		{Name: "Router Admin", URL: "http://10.28.95.1", Icon: "fa-solid fa-wifi"},
 		{
 			Name:   "File Browser",
@@ -135,6 +134,18 @@ func writeServicesSeed(t *testing.T, fb, ascii *stub) {
 			Redirect: true,
 		},
 	}
+}
+
+// writeServicesSeed persists seed next to the binary. Each start helper calls
+// it, so one test's edits never leak into the next test. A non-nil empty slice
+// writes "[]", which the server treats as a valid empty dashboard; nil would
+// write "null" and hide the intent, so reject it here.
+func writeServicesSeed(t *testing.T, seed []seedService) {
+	t.Helper()
+
+	if seed == nil {
+		t.Fatal("services seed must be non-nil; use []seedService{} for an empty dashboard")
+	}
 
 	data, err := json.MarshalIndent(seed, "", "  ")
 	if err != nil {
@@ -148,13 +159,20 @@ func writeServicesSeed(t *testing.T, fb, ascii *stub) {
 	}
 }
 
+// startDoorward starts the binary with the three deployment services.
 func startDoorward(t *testing.T, fb, ascii *stub) *doorward {
+	t.Helper()
+	return startDoorwardWithSeed(t, deploymentSeed(fb, ascii))
+}
+
+// startDoorwardWithSeed starts the binary with seed as its persisted list.
+func startDoorwardWithSeed(t *testing.T, seed []seedService) *doorward {
 	t.Helper()
 
 	port := freePort(t)
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 
-	writeServicesSeed(t, fb, ascii)
+	writeServicesSeed(t, seed)
 
 	cmd := exec.Command(sharedBinary)
 	cmd.Env = append(os.Environ(), "PORT="+strconv.Itoa(port))
@@ -246,12 +264,18 @@ func newPage(t *testing.T, base string) playwright.Page {
 		t.Fatalf("new page: %v", err)
 	}
 
-	// The dashboard links Font Awesome from a CDN. Abort it so the suite is
-	// hermetic: no test depends on (or waits for) internet access.
-	if err := page.Route("https://cdnjs.cloudflare.com/**", func(route playwright.Route) {
+	// The dashboard must be self-contained, so every request leaves the test
+	// origin only for an aborted route: no test depends on (or waits for)
+	// internet access. Data URLs are local and allowed.
+	if err := page.Route("**/*", func(route playwright.Route) {
+		u := route.Request().URL()
+		if u == base || strings.HasPrefix(u, base+"/") || strings.HasPrefix(u, "data:") {
+			_ = route.Continue()
+			return
+		}
 		_ = route.Abort()
 	}); err != nil {
-		t.Fatalf("route external CDN: %v", err)
+		t.Fatalf("route same-origin requests: %v", err)
 	}
 	return page
 }

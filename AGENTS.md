@@ -26,6 +26,8 @@ empty. Tiles are edited through `PUT /api/services` and persisted to
 - Validate service lists only in `services.Validate`; never duplicate its rules.
 - `services.json` is live runtime data next to the executable, gitignored; never commit or delete it.
 - No secrets or machine paths in code; no mutable package globals.
+- Dashboard assets must work offline: no CDN or network fetch. Icons load from
+  the embedded `/css/icons.css` and local `*.woff2` files.
 - Embedded assets require a rebuild. Keep `main.go` to wiring only.
 
 ## Layout
@@ -38,7 +40,7 @@ doorward/
 │   ├── proxy/proxy.go          # reverse proxy, Host rewrite, 502
 │   ├── services/{service.go, store.go, store_test.go}  # model, store
 │   ├── server/{server.go, api.go, middleware.go, server_test.go}  # routing, proxies
-│   └── web/{assets.go, index.html, public/css/style.css, public/js/{dashboard.js, icons.js}}
+│   └── web/{assets.go, index.html, public/css/{style.css, icons.css, *.woff2}, public/js/{dashboard.js, icons.js}}
 ├── e2e/                        # separate Go module: Playwright, stubs, harness
 ├── scripts/{run-spare.ps1, smoke.ps1, e2e.ps1, e2e.sh}
 └── .github/workflows/ci.yml
@@ -104,9 +106,22 @@ go test -tags=e2e -count=1 -v ./...
 - Template: `internal/web/index.html`. CSS: `internal/web/public/css/style.css`.
   JS: `internal/web/public/js/dashboard.js`. Catalogue:
   `internal/web/public/js/icons.js`.
-- `internal/web/assets.go` embeds `index.html` and `public/`. Rebuild and restart
-  after asset changes; there is no live reload.
+- Icons are local: `internal/web/public/css/icons.css` covers the 226 catalogue
+  entries and loads `fa-solid-900.woff2` / `fa-brands-400.woff2` from the same
+  directory. `index.html` must never regain a CDN `<link>`; the dashboard works
+  offline. Class strings stay `fa-solid fa-<name>` / `fa-brands fa-<name>`.
+  License: `internal/web/public/css/FONT-AWESOME-LICENSE.txt` (CC BY 4.0 icons,
+  SIL OFL 1.1 fonts, MIT code).
+- `internal/web/assets.go` embeds `index.html` and `public/` and serves `.woff2`
+  as `font/woff2`. Rebuild and restart after asset changes; there is no live
+  reload.
 - Keep tiles as `<a class="btn">`: e2e counts `a.btn` and expects one per service.
+- An empty list renders `#empty-state` above the add tile; `#service-filter`,
+  `#filter-status` and `#filter-empty` render only when services exist. The
+  filter matches tile names live, `/` focuses it, Escape clears or blurs, and no
+  matches show `#filter-empty`.
+- Remove confirms in `dialog#confirm-dialog` (Cancel / Remove) with errors in
+  `#confirm-status`; do not reintroduce `confirm()` or `alert()`.
 - The editor's optional proxy fieldset holds `proxy`, `target` and the
   `redirect` checkbox; each tile carries the flag as `data-redirect`. Editing a
   service must preserve `redirect` (and any out-of-catalogue icon class), and a
@@ -114,7 +129,8 @@ go test -tags=e2e -count=1 -v ./...
 - `icons.js` is a classic global script (`window.DOORWARD_ICON_GROUPS`) loaded
   before `dashboard.js`; it derives `fa-solid fa-<name>` or `fa-brands fa-<name>`
   into the hidden `#service-icon`.
-- Preserve out-of-catalogue icon classes. No modules, bundler, or new dependency.
+- Preserve out-of-catalogue icon classes when editing; the embedded CSS only
+  guarantees the catalogue's 226 glyphs. No modules, bundler, or new dependency.
 
 ## Deployment
 
@@ -133,8 +149,8 @@ pm2 save
 ```
 
 - A running process keeps the old image in memory until restarted.
-- Verify `/`, `/js/icons.js`, `/api/services`, `/filebrowser/` and `/ascii/`,
-  plus the bare `/ascii` 301, after the restart.
+- Verify `/`, `/css/icons.css`, `/js/icons.js`, `/api/services`, `/filebrowser/`
+  and `/ascii/`, plus the bare `/ascii` 301, after the restart.
 - Never overwrite or delete live `services.json`. LAN-only: no auth, no TLS.
 
 ## Tests
@@ -144,6 +160,9 @@ pm2 save
   `GET`/`PUT /api/services` and every `<proxy>` prefix are routes.
 - A `redirect: true` service needs the bare-prefix `301` (query kept), the
   subtree proxy, and a redirect round trip through the API.
+- Dashboard markup or behaviour changes need a test: the empty state (and absent
+  filter bar) with no services, the populated filter and confirmation-dialog
+  hooks, and the local `/css/icons.css` link with no CDN reference.
 - Keep the raw `101` WebSocket upgrade test passing. Browser-only behaviour
   belongs in `e2e/`; do not duplicate every unit test.
 

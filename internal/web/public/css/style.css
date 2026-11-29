@@ -248,6 +248,7 @@ body {
 }
 
 .editor {
+    box-sizing: border-box;
     width: min(460px, 92vw);
     max-width: min(460px, 92vw);
     padding: 0;
@@ -258,6 +259,29 @@ body {
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
 }
 
+/* Only an open dialog may flex: the closed dialog must stay display:none. */
+.editor[open] {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow: hidden;
+}
+
+/* Phones and touch screens pin the dialog to the visual viewport so the
+   keyboard cannot push the actions out of reach. */
+@media (max-width: 640px), (pointer: coarse) {
+    .editor[open] {
+        position: fixed;
+        top: var(--doorward-viewport-top, 8px);
+        bottom: auto;
+        left: 0;
+        right: 0;
+        margin: 0 auto;
+        max-height: var(--doorward-viewport-height, calc(100dvh - 16px));
+    }
+}
+
 .editor::backdrop {
     background-color: rgba(0, 0, 0, 0.6);
 }
@@ -265,10 +289,29 @@ body {
 .editor-form {
     display: flex;
     flex-direction: column;
+    min-height: 0;
+    max-height: none;
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+}
+
+.editor-body {
+    display: flex;
+    flex-direction: column;
     gap: 14px;
-    max-height: 88vh;
+    min-height: 0;
     padding: 22px;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+}
+
+.editor-footer {
+    flex: 0 0 auto;
+    padding: 0 22px calc(14px + env(safe-area-inset-bottom));
+    background-color: #1e1e1e;
+    border-top: 1px solid #2f2f2f;
 }
 
 .editor-title {
@@ -574,7 +617,12 @@ body {
     display: flex;
     justify-content: flex-end;
     gap: 10px;
-    margin-top: 4px;
+    flex: 0 0 auto;
+    margin-top: 10px;
+}
+
+.editor-footer .editor-status {
+    margin: 10px 0 0;
 }
 
 .editor-button {

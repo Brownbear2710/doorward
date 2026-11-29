@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
     <title>Dashboard :: Home</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='%233b82f6'><path d='M277.8 8.6c-12.3-11.4-31.3-11.4-43.5 0l-224 208c-9.6 9-12.8 22.9-8 35.1S18.8 272 32 272l16 0 0 176c0 35.3 28.7 64 64 64l288 0c35.3 0 64-28.7 64-64l0-176 16 0c13.2 0 25-8.1 29.8-20.3s1.6-26.2-8-35.1l-224-208zM240 320l32 0c26.5 0 48 21.5 48 48l0 96-128 0 0-96c0-26.5 21.5-48 48-48z'/></svg>">
     <link rel="stylesheet" href="/css/icons.css">
@@ -126,74 +126,83 @@
 
     <dialog class="editor" id="service-editor" aria-labelledby="editor-title">
         <form class="editor-form" id="service-form" method="dialog">
-            <h2 class="editor-title" id="editor-title">Add service</h2>
+            <div class="editor-body">
+                <h2 class="editor-title" id="editor-title">Add service</h2>
 
-            <div class="editor-field">
-                <label class="editor-label" for="service-name">Name</label>
-                <input type="text" id="service-name" name="name" required autocomplete="off" spellcheck="false">
-            </div>
+                <div class="editor-field">
+                    <label class="editor-label" for="service-name">Name</label>
+                    <input type="text" id="service-name" name="name" required autocomplete="off" spellcheck="false">
+                </div>
 
-            <div class="editor-field">
-                <label class="editor-label" for="service-url">URL</label>
-                <input type="text" id="service-url" name="url" required autocomplete="off" spellcheck="false" placeholder="https://host or /path">
-                <span class="editor-hint">Absolute URL or a path on this server. Defaults to the proxy prefix plus <code>/</code> when left blank.</span>
-            </div>
+                <div class="editor-field">
+                    <label class="editor-label" for="service-url">URL</label>
+                    <input type="text" id="service-url" name="url" required autocomplete="off" spellcheck="false" placeholder="https://host or /path">
+                    <span class="editor-hint">Absolute URL or a path on this server. Defaults to the proxy prefix plus <code>/</code> when left blank.</span>
+                </div>
 
-            <div class="editor-field">
-                <label class="editor-label" id="service-icon-label" for="service-icon-choose">Icon</label>
-                <input type="hidden" id="service-icon" name="icon">
-                <div class="editor-icon-control">
-                    <button type="button" class="editor-icon-trigger" id="service-icon-choose" aria-expanded="false" aria-controls="icon-picker" aria-haspopup="listbox" aria-labelledby="service-icon-label icon-name">
-                        <i class="editor-preview-icon" id="icon-preview" aria-hidden="true"></i>
-                        <span class="editor-icon-name" id="icon-name">Choose an icon</span>
-                        <span class="editor-icon-chevron" aria-hidden="true"></span>
-                    </button>
-                    <div class="icon-picker" id="icon-picker" hidden>
-                        <label class="editor-label icon-picker-label" for="icon-search">Search icons</label>
-                        <input type="search" id="icon-search" placeholder="Search by name or keyword" autocomplete="off" spellcheck="false" aria-controls="icon-picker-list">
-                        <div class="icon-picker-list" id="icon-picker-list" role="listbox" aria-label="Available icons"></div>
-                        <p class="icon-picker-empty" id="icon-picker-empty" hidden>No icons match your search.</p>
+                <div class="editor-field">
+                    <label class="editor-label" id="service-icon-label" for="service-icon-choose">Icon</label>
+                    <input type="hidden" id="service-icon" name="icon">
+                    <div class="editor-icon-control">
+                        <button type="button" class="editor-icon-trigger" id="service-icon-choose" aria-expanded="false" aria-controls="icon-picker" aria-haspopup="listbox" aria-labelledby="service-icon-label icon-name">
+                            <i class="editor-preview-icon" id="icon-preview" aria-hidden="true"></i>
+                            <span class="editor-icon-name" id="icon-name">Choose an icon</span>
+                            <span class="editor-icon-chevron" aria-hidden="true"></span>
+                        </button>
+                        <div class="icon-picker" id="icon-picker" hidden>
+                            <label class="editor-label icon-picker-label" for="icon-search">Search icons</label>
+                            <input type="search" id="icon-search" placeholder="Search by name or keyword" autocomplete="off" spellcheck="false" aria-controls="icon-picker-list">
+                            <div class="icon-picker-list" id="icon-picker-list" role="listbox" aria-label="Available icons"></div>
+                            <p class="icon-picker-empty" id="icon-picker-empty" hidden>No icons match your search.</p>
+                        </div>
                     </div>
+                    <span class="editor-hint">Pick an icon above. Its full Font Awesome class is saved automatically.</span>
                 </div>
-                <span class="editor-hint">Pick an icon above. Its full Font Awesome class is saved automatically.</span>
+
+                <fieldset class="editor-proxy">
+                    <legend>Optional reverse proxy</legend>
+                    <div class="editor-field">
+                        <label class="editor-label" for="service-proxy">Prefix</label>
+                        <input type="text" id="service-proxy" name="proxy" autocomplete="off" spellcheck="false" placeholder="/demo">
+                    </div>
+                    <div class="editor-field">
+                        <label class="editor-label" for="service-target">Target origin</label>
+                        <input type="text" id="service-target" name="target" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:3000">
+                    </div>
+                    <label class="editor-check">
+                        <input type="checkbox" id="service-redirect" name="redirect">
+                        <span>Redirect the bare prefix to the same path with a trailing slash</span>
+                    </label>
+                    <p class="editor-hint">Use this for backends that require a trailing slash, such as ASCII Studio.</p>
+                    <p class="editor-hint">Fill both to proxy the prefix to a backend, or leave both empty. Redirect needs both too.</p>
+                </fieldset>
             </div>
 
-            <fieldset class="editor-proxy">
-                <legend>Optional reverse proxy</legend>
-                <div class="editor-field">
-                    <label class="editor-label" for="service-proxy">Prefix</label>
-                    <input type="text" id="service-proxy" name="proxy" autocomplete="off" spellcheck="false" placeholder="/demo">
-                </div>
-                <div class="editor-field">
-                    <label class="editor-label" for="service-target">Target origin</label>
-                    <input type="text" id="service-target" name="target" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:3000">
-                </div>
-                <label class="editor-check">
-                    <input type="checkbox" id="service-redirect" name="redirect">
-                    <span>Redirect the bare prefix to the same path with a trailing slash</span>
-                </label>
-                <p class="editor-hint">Use this for backends that require a trailing slash, such as ASCII Studio.</p>
-                <p class="editor-hint">Fill both to proxy the prefix to a backend, or leave both empty. Redirect needs both too.</p>
-            </fieldset>
+            <div class="editor-footer">
+                <p class="editor-status" id="editor-status" role="status" aria-live="polite"></p>
 
-            <p class="editor-status" id="editor-status" role="status" aria-live="polite"></p>
-
-            <div class="editor-actions">
-                <button type="button" class="editor-button ghost" id="service-cancel">Cancel</button>
-                <button type="submit" class="editor-button primary" id="service-save">Save</button>
+                <div class="editor-actions">
+                    <button type="button" class="editor-button ghost" id="service-cancel">Cancel</button>
+                    <button type="submit" class="editor-button primary" id="service-save">Save</button>
+                </div>
             </div>
         </form>
     </dialog>
 
     <dialog class="editor confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
         <div class="editor-form">
-            <h2 class="editor-title" id="confirm-title">Remove service</h2>
-            <p class="confirm-message" id="confirm-message"></p>
-            <p class="editor-status" id="confirm-status" role="status" aria-live="polite"></p>
+            <div class="editor-body">
+                <h2 class="editor-title" id="confirm-title">Remove service</h2>
+                <p class="confirm-message" id="confirm-message"></p>
+            </div>
 
-            <div class="editor-actions">
-                <button type="button" class="editor-button ghost" id="confirm-cancel">Cancel</button>
-                <button type="button" class="editor-button danger" id="confirm-remove">Remove</button>
+            <div class="editor-footer">
+                <p class="editor-status" id="confirm-status" role="status" aria-live="polite"></p>
+
+                <div class="editor-actions">
+                    <button type="button" class="editor-button ghost" id="confirm-cancel">Cancel</button>
+                    <button type="button" class="editor-button danger" id="confirm-remove">Remove</button>
+                </div>
             </div>
         </div>
     </dialog>

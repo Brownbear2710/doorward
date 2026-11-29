@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -759,6 +760,164 @@ func TestDashboardAddsAndRemovesService(t *testing.T) {
 	}
 	if strings.Contains(string(data), "E2E Service") {
 		t.Fatalf("%s after remove = %s, want E2E Service gone", path, data)
+	}
+}
+
+// TestEditorActionsStayVisibleOnMobile proves the editor footer follows a
+// shrinking phone viewport: the fields scroll inside .editor-body while Save
+// and Cancel stay inside the visual viewport and receive their own hit test.
+func TestEditorActionsStayVisibleOnMobile(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorward(t, fb, ascii)
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	// The phone size has to exist before the first navigation, or the
+	// dashboard would lay out at the default desktop width.
+	if err := page.SetViewportSize(390, 600); err != nil {
+		t.Fatalf("set a 390x600 viewport: %v", err)
+	}
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	if err := page.Locator("#add-service").Click(); err != nil {
+		t.Fatalf("open add service: %v", err)
+	}
+	editor := page.Locator("#service-editor")
+	if err := expect.Locator(editor).ToBeVisible(); err != nil {
+		t.Fatalf("#service-editor after add service: %v", err)
+	}
+
+	assertEditorActionsHittable(t, page, 390, 600)
+
+	// The editor is taller than the phone, so only the body may scroll; the
+	// footer must stay outside that scroll container.
+	metrics, err := page.Evaluate(`() => {
+		const body = document.querySelector("#service-editor .editor-body");
+		const style = getComputedStyle(body);
+		return {
+			overflowY: style.overflowY,
+			scrollHeight: body.scrollHeight,
+			clientHeight: body.clientHeight
+		};
+	}`)
+	if err != nil {
+		t.Fatalf("read .editor-body metrics: %v", err)
+	}
+	body, ok := metrics.(map[string]interface{})
+	if !ok {
+		t.Fatalf(".editor-body metrics returned %T, want an object", metrics)
+	}
+	if overflow, _ := body["overflowY"].(string); overflow != "auto" {
+		t.Fatalf(".editor-body overflow-y = %q, want auto", overflow)
+	}
+	scrollHeight, ok := intValue(body["scrollHeight"])
+	if !ok {
+		t.Fatalf(".editor-body scrollHeight = %v, want a number", body["scrollHeight"])
+	}
+	clientHeight, ok := intValue(body["clientHeight"])
+	if !ok {
+		t.Fatalf(".editor-body clientHeight = %v, want a number", body["clientHeight"])
+	}
+	if scrollHeight <= clientHeight {
+		t.Fatalf(".editor-body scrollHeight %d <= clientHeight %d; the fields do not scroll independently", scrollHeight, clientHeight)
+	}
+
+	// Shrinking the viewport simulates the software keyboard. The dialog is
+	// pinned to the visual viewport, so the footer has to move up with it.
+	if err := page.SetViewportSize(390, 400); err != nil {
+		t.Fatalf("shrink the viewport to 390x400: %v", err)
+	}
+	waitFor(t, "the visual viewport to shrink to 400px", func() bool {
+		value, err := page.Evaluate(`() => !!(window.visualViewport && window.visualViewport.height <= 400)`)
+		shrunk, _ := value.(bool)
+		return err == nil && shrunk
+	})
+
+	assertEditorActionsHittable(t, page, 390, 400)
+
+	// An extreme keyboard leaves barely 200px of visual viewport. The footer
+	// still has to fit, so the dialog's max-height must follow the viewport all
+	// the way down instead of stopping at a fixed floor.
+	if err := page.SetViewportSize(390, 220); err != nil {
+		t.Fatalf("shrink the viewport to 390x220: %v", err)
+	}
+	waitFor(t, "the visual viewport to shrink to 220px", func() bool {
+		value, err := page.Evaluate(`() => !!(window.visualViewport && window.visualViewport.height <= 220)`)
+		shrunk, _ := value.(bool)
+		return err == nil && shrunk
+	})
+
+	assertEditorActionsHittable(t, page, 390, 220)
+
+	if err := page.Locator("#service-cancel").Click(); err != nil {
+		t.Fatalf("cancel the mobile editor: %v", err)
+	}
+	if err := expect.Locator(editor).ToBeHidden(); err != nil {
+		t.Fatalf("#service-editor after cancel at 390x220: %v", err)
+	}
+}
+
+// assertEditorActionsHittable proves Save and Cancel render fully inside a
+// width x height viewport and are the topmost node at their own centre.
+func assertEditorActionsHittable(t *testing.T, page playwright.Page, width, height float64) {
+	t.Helper()
+
+	// The visualViewport resize listener updates the dialog's CSS variables on
+	// the next frame. Waiting for the dialog itself to fit the target viewport
+	// keeps the measurement deterministic and still fails when a stale height
+	// would leave the footer off screen.
+	waitFor(t, fmt.Sprintf("the editor to fit inside %gx%g", width, height), func() bool {
+		value, err := page.Evaluate(`(height) => {
+			const viewport = window.visualViewport;
+			if (!viewport || viewport.height > height) {
+				return false;
+			}
+			const box = document.querySelector("#service-editor").getBoundingClientRect();
+			return box.top >= 0 && box.bottom <= viewport.height;
+		}`, height)
+		fits, _ := value.(bool)
+		return err == nil && fits
+	})
+
+	for _, selector := range []string{"#service-save", "#service-cancel"} {
+		box, err := page.Locator(selector).BoundingBox()
+		if err != nil {
+			t.Fatalf("%s bounding box: %v", selector, err)
+		}
+		if box == nil {
+			t.Fatalf("%s has no bounding box; the action is not rendered", selector)
+		}
+		if box.Width <= 0 || box.Height <= 0 {
+			t.Fatalf("%s bounding box = %gx%g, want a positive size", selector, box.Width, box.Height)
+		}
+		if box.X < 0 || box.Y < 0 || box.X+box.Width > width || box.Y+box.Height > height {
+			t.Fatalf("%s box = (%g, %g, %gx%g), want it fully inside %gx%g",
+				selector, box.X, box.Y, box.Width, box.Height, width, height)
+		}
+
+		hit, err := page.Evaluate(`(probe) => {
+			const button = document.querySelector(probe.selector);
+			if (!button) {
+				return "missing";
+			}
+			const node = document.elementFromPoint(probe.x, probe.y);
+			if (!node) {
+				return "none";
+			}
+			return node === button || button.contains(node) ? "button" : node.tagName;
+		}`, map[string]interface{}{
+			"selector": selector,
+			"x":        box.X + box.Width/2,
+			"y":        box.Y + box.Height/2,
+		})
+		if err != nil {
+			t.Fatalf("hit test %s: %v", selector, err)
+		}
+		if hit != "button" {
+			t.Fatalf("elementFromPoint at the centre of %s = %v, want the button", selector, hit)
+		}
 	}
 }
 

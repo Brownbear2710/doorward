@@ -257,6 +257,20 @@
         var iconGroups = [];
         var iconOptionsByClass = Object.create(null);
 
+        // Modal dialogs live in the top layer, where their containing block is
+        // the layout viewport. On phones the visual viewport shrinks for the
+        // keyboard without changing vh/dvh, so mirror it into CSS variables.
+        function syncDialogViewport() {
+            var viewport = window.visualViewport;
+            if (!viewport) {
+                return;
+            }
+            document.documentElement.style.setProperty("--doorward-viewport-height",
+                Math.max(0, Math.round(viewport.height) - 16) + "px");
+            document.documentElement.style.setProperty("--doorward-viewport-top",
+                Math.max(0, Math.round(viewport.offsetTop) + 8) + "px");
+        }
+
         function iconClass(style, name) {
             return "fa-" + style + " fa-" + name;
         }
@@ -595,6 +609,7 @@
             } else {
                 dialog.setAttribute("open", "");
             }
+            syncDialogViewport();
             updateSaveEnabled();
             nameInput.focus();
         }
@@ -733,6 +748,7 @@
             } else {
                 confirmDialog.setAttribute("open", "");
             }
+            syncDialogViewport();
             confirmCancel.focus();
         }
 
@@ -973,6 +989,11 @@
         syncRedirect();
         updateSaveEnabled();
         setStatus("", "info");
+        syncDialogViewport();
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener("resize", syncDialogViewport);
+            window.visualViewport.addEventListener("scroll", syncDialogViewport);
+        }
     }
 
     if (document.readyState === "loading") {

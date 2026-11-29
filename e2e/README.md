@@ -8,7 +8,8 @@ drives headless Chromium through the dashboard, both proxies, the bare `/ascii`
 redirect, a WebSocket upgrade, the embedded static assets, the self-hosted icon
 fonts, the empty intro state, tile filtering with the `/` shortcut, the styled
 remove dialog, and two dashboard editor round trips: adding and removing a
-service, and editing ASCII Studio without dropping its `redirect` flag.
+service, and editing ASCII Studio without dropping its `redirect` flag, plus a
+phone-sized editor whose footer actions stay visible when the viewport shrinks.
 
 Every tile and proxy route is data-driven, so the suite no longer sets
 `FILEBROWSER_URL` or `ASCII_URL`; both variables are retired. The harness seeds
@@ -35,6 +36,7 @@ dependency-free and a plain `go test ./...` never compiles it.
 | `TestStaticCSSIsServed` | `GET /css/style.css` | `200` with a `text/css` content type |
 | `TestDashboardAddsAndRemovesService` | click `#add-service`, fill name/URL, open `#service-icon-choose`, search `flask`, pick `.icon-option[data-icon="fa-solid fa-flask"]`, save; then remove via the tile action and `#confirm-dialog` | `#service-icon` = `fa-solid fa-flask`; 4 `a.btn` tiles and an `a.btn[href="/demo/"]` reading `E2E Service`; `services.json` contains `E2E Service` and `"icon": "fa-solid fa-flask"`; a reload still shows 4 tiles; Cancel in `#confirm-dialog` keeps all 4; `#confirm-remove` yields 3 tiles, no `/demo/` tile, and `E2E Service` gone from `services.json` |
 | `TestEditingASCIIKeepsRedirect` | hover `.tile[data-name="ASCII Studio"]`, click `button[data-action="edit"]`, wait for `#service-save`, verify `#service-redirect`, save; then `GET /ascii?x=1` without following redirects | `#service-redirect` is checked; 3 `a.btn` tiles after the reload; `services.json` still has `"redirect": true`, `"proxy": "/ascii"` and the ASCII stub target; `GET /ascii?x=1` is `301` with `Location: /ascii/?x=1` |
+| `TestEditorActionsStayVisibleOnMobile` | `page.SetViewportSize(390, 600)` before `GET /`, click `#add-service`, read `.editor-body`; shrink 390x600 → 390x400 → 390x220 (simulated keyboard), then click `#service-cancel` | At all three sizes `#service-save` and `#service-cancel` have a positive bounding box fully inside the viewport, and `document.elementFromPoint` at each centre returns the button; `.editor-body` computes `overflow-y: auto` with `scrollHeight > clientHeight`, so only the fields scroll; the 400px and 220px panes report `visualViewport.height` within their size and keep the footer hit-testable; Cancel closes the editor |
 
 Every test gets a fresh browser context. No test uses a fixed port: the harness
 asks the OS for a free loopback port and writes `PORT` into the child
@@ -136,7 +138,7 @@ offline once the browser is cached.
 
 ## Files
 
-- `e2e_test.go` — the thirteen browser tests.
+- `e2e_test.go` — the fourteen browser tests.
 - `harness_test.go` — `TestMain`, binary build, server lifecycle, Playwright
   startup, per-test contexts, cleanup and polling helpers.
 - `support_test.go` — assertion polling, header lookup and the concurrency-safe

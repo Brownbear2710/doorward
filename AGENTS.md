@@ -122,6 +122,10 @@ go test -tags=e2e -count=1 -v ./...
   matches show `#filter-empty`.
 - Remove confirms in `dialog#confirm-dialog` (Cancel / Remove) with errors in
   `#confirm-status`; do not reintroduce `confirm()` or `alert()`.
+- The editor body (`.editor-body`) scrolls independently while `.editor-footer`
+  keeps the status and Save/Cancel visible. Mobile/touch CSS pins the open
+  dialog to `--doorward-viewport-top` / `--doorward-viewport-height`, set from
+  `window.visualViewport`; do not move the actions back into the scrolling body.
 - The editor's optional proxy fieldset holds `proxy`, `target` and the
   `redirect` checkbox; each tile carries the flag as `data-redirect`. Editing a
   service must preserve `redirect` (and any out-of-catalogue icon class), and a

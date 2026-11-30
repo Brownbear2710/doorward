@@ -58,9 +58,9 @@ commands plus the build.
 ## Package and file responsibilities
 
 - **One concern per package.** Configuration, the service model and its store,
-  proxying, embedded assets, and the HTTP transport each have their own package
-  and files under `internal/`; keep routing, middleware and the JSON API in
-  `server` because they are transport concerns.
+  service probing, proxying, embedded assets, and the HTTP transport each have
+  their own package and files under `internal/`; keep routing, middleware and the
+  JSON API in `server` because they are transport concerns.
 - **40–80 lines is the typical size.** This is a guideline, not a lint. Split a
   file before it becomes a grab bag; test files and the e2e harness are naturally
   longer.
@@ -161,9 +161,10 @@ commands plus the build.
 - **`main.go` only wires.** It parses flags, calls `config.Load`, builds
   `server.New`, starts the `http.Server` and shuts it down; it holds no routing,
   proxying or persistence logic.
-- **Each concern is a package under `internal/`.** `config`, `services`, `proxy`,
-  `web` and `server` each own one area; new behaviour goes in the package that
-  owns it.
+- **Each concern is a package under `internal/`.** `config`, `services`,
+  `health`, `proxy`, `web` and `server` each own one area; `health` probes
+  services and reports `up`, `down` or `unknown`; new behaviour goes in the
+  package that owns it.
 - **`internal/` is this module's code.** Go's internal rule keeps these packages
   importable only from the `doorward` module. Do not move one out, and do not
   reintroduce a root `package main` grab bag.

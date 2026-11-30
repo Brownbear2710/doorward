@@ -20,6 +20,10 @@ neither backend needs a rebuild.
 - **Runtime-editable services** — add, edit, remove, recolour and reorder tiles
   from the dashboard itself, persisted to `services.json` next to the executable.
   A tile can also claim a proxy prefix that starts working without a restart.
+- **Tile health dots** — each tile carries a server-probed dot: green when the
+  backend answered, red when the probe failed, and grey until a probe can check
+  it (a relative tile with no proxy stays grey). `GET /api/health` refreshes it
+  on load, every 30 seconds and when the tab becomes visible.
 - **Configurable** — `PORT` in the environment controls the listener; proxy
   targets live in `services.json`.
 - **Small and boring** — request logging, graceful shutdown, and a `502` when a
@@ -70,6 +74,7 @@ and routes change on the next request. Reordering changes the array order of
 | `/`                          | `GET`     | Dashboard HTML from the embedded template; tiles come from the live service list.            |
 | `/api/services`              | `GET`     | Current service list as JSON (`[]` when empty).                                              |
 | `/api/services`              | `PUT`     | Replaces the whole list, writes `services.json`, hot-swaps the proxy routes; `400`/`500`.    |
+| `/api/health`                | `GET`     | Probes every service and returns per-tile `up`/`down`/`unknown` as JSON.                     |
 | `/css/*`, `/js/*`            | `GET`     | Embedded static assets; directory paths return `404`.                                        |
 | `/electricity`               | any       | `404` — the legacy route exists in the old dashboard but is not mounted here.                |
 | `<proxy>`                    | any       | Prefix from a service with `proxy`+`target` and no redirect; proxied unchanged.              |
@@ -374,6 +379,59 @@ curl -X PUT http://127.0.0.1:8080/api/services \
     --data-binary @services.json
 ```
 
+### Health API
+
+`GET /api/health` probes the live service list and returns one entry per tile in
+`services.json` order. It is read-only and advisory: a result never changes a
+service, a proxy route or a tile link.
+
+```json
+[
+  {
+    "name": "File Browser",
+    "url": "/filebrowser",
+    "proxy": "/filebrowser",
+    "status": "up"
+  },
+  {
+    "name": "Media",
+    "url": "/media/",
+    "status": "unknown"
+  }
+]
+```
+
+Each entry carries the tile's `name` and `url`, its `proxy` when set, and a
+`status` of `up`, `down` or `unknown`; `proxy` is omitted when empty. An empty
+list returns `[]`, never `null`. The response is `application/json` with
+`Cache-Control: no-store`, so every request probes again instead of replaying a
+cached result. Any other method returns `405`; a `GET` pattern also serves
+`HEAD`.
+
+The target of a probe depends on the service:
+
+- A service with `proxy` and `target` is probed at its `target`, the origin the
+  reverse proxy actually talks to; the tile URL is only the browser-facing path.
+- Any other service is probed at its tile URL when that URL is an absolute
+  `http` or `https` address.
+- A relative tile URL without a proxy is `unknown`: it points back into the
+  portal, so there is no independent backend to check.
+
+One probe is a `GET` with a 2 second timeout. It does not follow redirects and
+ignores the environment's HTTP proxy settings. Any response below `500`,
+including a `404` or a redirect, is `up`; a `5xx`, a dial/TLS/timeout error or a
+bad probe URL is `down`. Probes run concurrently, so a long list does not wait
+for each backend in turn.
+
+The dashboard uses this endpoint for each tile's health dot: it refreshes on
+load, every 30 seconds and when the tab becomes visible, and keeps the last
+known dots if a request fails. The dot is a readout only and never gates the
+link or the proxy route.
+
+```powershell
+curl.exe http://127.0.0.1:8080/api/health
+```
+
 ## Running permanently
 
 PM2 is optional. doorward is a normal foreground process and works under any
@@ -476,10 +534,15 @@ no fixed ports. They cover:
 - the services API through `server.New`: adding and removing a service,
   validation failures, persistence across a restart, a hot-swapped proxy
   prefix, and a redirect round-trip;
+- `GET /api/health`: probing a proxy service at its `target`, an absolute tile
+  URL as-is and a relative tile as `unknown`, any status below `500` as `up`,
+  `5xx` and connection failures as `down`, the 2 s timeout, and an empty list
+  encoded as `[]`;
 - a `101` WebSocket upgrade through the logging wrapper, using a raw TCP
   handshake;
-- browser tests (in `e2e/`) for view-mode Copy URL and the Proxied badge, and
-  for editing a tile's accent while keeping its `redirect`.
+- browser tests (in `e2e/`) for view-mode Copy URL, the Proxied badge and the
+  up/down/unknown health dots, and for editing a tile's accent while keeping its
+  `redirect`.
 
 ### Runtime smoke test (11 checks)
 
@@ -554,6 +617,9 @@ doorward/
 ├── internal/
 │   ├── config/
 │   │   └── config.go       # Config, Load
+│   ├── health/
+│   │   ├── health.go       # probe client, probe selection, up/down/unknown
+│   │   └── health_test.go  # probe semantics and empty-list encoding
 │   ├── services/
 │   │   ├── service.go      # Service type and validation
 │   │   ├── store.go        # live service list: load, atomic save, swap
@@ -569,6 +635,7 @@ doorward/
 │   └── server/
 │       ├── server.go       # Server, mux build, dashboard, hot swap
 │       ├── api.go          # GET/PUT /api/services
+│       ├── health.go       # GET /api/health
 │       ├── middleware.go   # request logging and the ResponseWriter wrapper
 │       └── server_test.go  # unit and httptest integration tests
 ├── e2e/                    # separate Go module: Playwright tests and stub backends
@@ -614,6 +681,14 @@ absolute address, using the async clipboard where available and a hidden
 textarea plus `document.execCommand("copy")` on plain-HTTP LAN origins. A tile
 whose service has `proxy` and `target` also carries a **Proxied** badge, marking
 the entries doorward itself serves.
+
+Each tile also carries a small health dot in its bottom-left corner, outside the
+tile link. It starts grey, and on load, every 30 seconds and when the tab becomes
+visible, `dashboard.js` reads `GET /api/health` and colours it green for `up`,
+red for `down`, or grey for `unknown`; the accessible label ends with `Online`,
+`Offline` or `Health unknown`. The dot is a readout only: it never gates the
+link or the proxy route, and if the API is unreachable the dots keep their last
+state.
 
 Once at least one service exists, a filter box appears above the grid. The
 filter narrows the tiles to matching names on each keystroke; press `/`
@@ -665,8 +740,11 @@ routes through the dashboard or `PUT /api/services`, pointing a prefix at
 another backend or removing a tile. That makes the LAN-only guidance below more
 important, not less. Do not forward port 80 on your router, do not put it on a
 public IP, and do not treat the proxy as protection for FileBrowser. If you need
-remote access, use a VPN or an SSH tunnel and keep doorward on the LAN. Each
-backend keeps whatever protection it already has; doorward adds none.
+remote access, use a VPN or an SSH tunnel and keep doorward on the LAN. The
+read-only `GET /api/health` probes the configured proxy targets and absolute
+tile URLs, so those hosts receive a `GET` from doorward; it adds no
+authentication or request input and never changes a route. Each backend keeps
+whatever protection it already has; doorward adds none.
 
 ### Windows Firewall
 
@@ -742,6 +820,19 @@ A tile alone is only a link. The route exists only when its entry also has both
 `proxy` and `target`, so check `GET /api/services` (or the file) and add the
 pair. After a manual edit of `services.json`, restart doorward; only saves made
 through the dashboard hot-swap the routes.
+
+### A tile health dot is red or grey
+
+The dot is advisory, not a liveness guarantee. Red means the last probe got a
+`5xx` or failed to connect, hit a TLS error, or exceeded the 2 second timeout; a
+slow backend can be red even when a browser eventually loads it. Grey means no
+probe has produced a result yet, or the tile is a relative URL with no `proxy`,
+so there is no independent backend to check. A service with `proxy` and `target`
+is probed at its target, not at its tile URL. Ask the API directly:
+
+```powershell
+curl.exe http://127.0.0.1:8080/api/health
+```
 
 ### `EADDRINUSE` on port 80
 

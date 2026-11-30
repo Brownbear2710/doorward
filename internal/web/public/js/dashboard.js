@@ -251,6 +251,72 @@
             return;
         }
 
+        // Health polling only decorates tiles that already rendered. An empty
+        // dashboard has nothing to check, and a failed poll keeps the dots.
+        var healthURL = "/api/health";
+        var healthIntervalMs = 30000;
+
+        function normalizeHealth(value) {
+            return value === "up" || value === "down" ? value : "unknown";
+        }
+
+        function healthKey(name, url, proxy) {
+            return JSON.stringify([name || "", url || "", proxy || ""]);
+        }
+
+        function setTileHealth(tile, dot, status) {
+            var label = status === "up" ? "Online" : (status === "down" ? "Offline" : "Health unknown");
+            var name = tile.dataset.name || "Service";
+            dot.dataset.health = status;
+            dot.setAttribute("aria-label", name + ": " + label);
+            dot.title = label;
+        }
+
+        async function refreshHealth() {
+            if (!grid.querySelector(".tile")) {
+                return;
+            }
+
+            try {
+                var response = await fetch(healthURL, {
+                    headers: { "Accept": "application/json" },
+                    cache: "no-store"
+                });
+                if (!response.ok) {
+                    return;
+                }
+                var entries = await response.json();
+                if (!Array.isArray(entries)) {
+                    return;
+                }
+
+                var lookup = Object.create(null);
+                for (var i = 0; i < entries.length; i++) {
+                    var entry = entries[i];
+                    if (!entry || typeof entry !== "object") {
+                        continue;
+                    }
+                    lookup[healthKey(entry.name, entry.url, entry.proxy)] = entry;
+                }
+
+                var tiles = grid.querySelectorAll(".tile");
+                for (var j = 0; j < tiles.length; j++) {
+                    var tile = tiles[j];
+                    var dot = tile.querySelector(".tile-health");
+                    if (!dot) {
+                        continue;
+                    }
+                    var match = lookup[healthKey(tile.dataset.name, tile.dataset.link, tile.dataset.proxy)];
+                    if (!match) {
+                        continue;
+                    }
+                    setTileHealth(tile, dot, normalizeHealth(match.status));
+                }
+            } catch (err) {
+                // The health endpoint is optional: keep the last known dots.
+            }
+        }
+
         var state = {
             mode: null,       // "add" or "edit"
             editTarget: null, // the API record being edited, for stale checks
@@ -1467,6 +1533,14 @@
             window.visualViewport.addEventListener("resize", syncDialogViewport);
             window.visualViewport.addEventListener("scroll", syncDialogViewport);
         }
+
+        refreshHealth();
+        setInterval(refreshHealth, healthIntervalMs);
+        document.addEventListener("visibilitychange", function () {
+            if (!document.hidden) {
+                refreshHealth();
+            }
+        });
     }
 
     if (document.readyState === "loading") {

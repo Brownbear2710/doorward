@@ -264,6 +264,36 @@ body.is-editing .tile-actions {
     cursor: not-allowed;
 }
 
+/* The health dot is a status readout, not a control. Pointer events pass
+   through to the tile link, and the dark ring keeps it legible on the tile. */
+.tile-health {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    z-index: 2;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    pointer-events: none;
+    background-color: #8b949e;
+    box-shadow: 0 0 0 2px rgba(18, 18, 18, 0.9);
+    transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tile-health[data-health="up"] {
+    background-color: #3fb950;
+    box-shadow: 0 0 0 2px rgba(18, 18, 18, 0.9), 0 0 6px rgba(63, 185, 80, 0.55);
+}
+
+.tile-health[data-health="down"] {
+    background-color: #f85149;
+    box-shadow: 0 0 0 2px rgba(18, 18, 18, 0.9), 0 0 6px rgba(248, 81, 73, 0.55);
+}
+
+.tile-health[data-health="unknown"] {
+    background-color: #8b949e;
+}
+
 /* The reorder handle is a per-tile control like the actions: only Edit mode
    reveals it, and visibility keeps it out of the tab order while view-only. */
 .tile-handle {

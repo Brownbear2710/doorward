@@ -37,9 +37,10 @@ doorward/
 ├── main.go, go.mod, ecosystem.config.js
 ├── internal/
 │   ├── config/config.go        # Config, Load
+│   ├── health/{health.go, health_test.go}  # service probes: up/down/unknown
 │   ├── proxy/proxy.go          # reverse proxy, Host rewrite, 502
 │   ├── services/{service.go, store.go, store_test.go}  # model, store
-│   ├── server/{server.go, api.go, middleware.go, server_test.go}  # routing, proxies
+│   ├── server/{server.go, api.go, health.go, middleware.go, server_test.go}  # routing, proxies, health API
 │   └── web/{assets.go, index.html, public/css/{style.css, icons.css, *.woff2}, public/js/{dashboard.js, icons.js}}
 ├── e2e/                        # separate Go module: Playwright, stubs, harness
 ├── scripts/{run-spare.ps1, smoke.ps1, e2e.ps1, e2e.sh}
@@ -99,6 +100,15 @@ go test -tags=e2e -count=1 -v ./...
   `redirect: true` service registers `GET <prefix>` as a `301` to `<prefix>/`
   (query kept) and `<prefix>/` as the proxy.
 - `GET /api/services` returns the live list; `PUT` replaces it fully (1 MiB cap, `400`/`500`, no auth).
+- `GET /api/health` is read-only and advisory: one entry per live service in
+  list order with `name`, `url`, optional `proxy`, and `status`
+  `up`/`down`/`unknown`; `[]` when empty, `application/json` plus
+  `Cache-Control: no-store`, `405` for other methods.
+- A `proxy`+`target` service is probed at its `target`; any other tile is probed
+  only when its URL is absolute `http`/`https`, otherwise the status is
+  `unknown`. Each probe is a `GET` with a 2 s timeout, no redirect following and
+  no environment HTTP proxy; below `500` is `up`, while `5xx`, dial/TLS/timeout
+  or a bad probe URL is `down`. Results never gate routing.
 - Reserved first segments: `api`, `css`, `js`.
 - `/electricity` → `404`; wrong method → `405`.
 - Missing, malformed, `null` or invalid `services.json` starts with an empty
@@ -156,6 +166,12 @@ go test -tags=e2e -count=1 -v ./...
 - Services with `proxy` and `target` render
   `<span class="tile-badge">Proxied</span>` inside the tile link; plain tiles do
   not.
+- Each tile renders `<span class="tile-health" data-health="unknown" role="img"
+  aria-label="Health unknown" title="Health unknown"></span>` outside `a.btn`.
+  CSS puts the dot bottom-left: green `up`, red `down`, grey `unknown`.
+  `dashboard.js` refreshes `/api/health` on load, every 30 s and when the tab
+  becomes visible, matching by `name`+`url`+`proxy`; labels end with `Online`,
+  `Offline` and `Health unknown`, and a failed refresh keeps the last dots.
 - `icons.js` is a classic global script (`window.DOORWARD_ICON_GROUPS`) loaded
   before `dashboard.js`; it derives `fa-solid fa-<name>` or `fa-brands fa-<name>`
   into the hidden `#service-icon`.
@@ -179,8 +195,8 @@ pm2 save
 ```
 
 - A running process keeps the old image in memory until restarted.
-- Verify `/`, `/css/icons.css`, `/js/icons.js`, `/api/services`, `/filebrowser/`
-  and `/ascii/`, plus the bare `/ascii` 301, after the restart.
+- Verify `/`, `/css/icons.css`, `/js/icons.js`, `/api/services`, `/api/health`,
+  `/filebrowser/` and `/ascii/`, plus the bare `/ascii` 301, after the restart.
 - Never overwrite or delete live `services.json`. LAN-only: no auth, no TLS.
 
 ## Tests
@@ -199,6 +215,11 @@ pm2 save
 - Dashboard tests must cover `#service-accent`, `data-accent`/
   `--tile-accent`, the Proxied badge and `.tile-copy`; e2e must cover view-mode
   Copy URL and an accent edit that keeps `redirect`.
+- Health needs probe coverage: target instead of tile URL, absolute URLs as-is,
+  relative tiles `unknown`, `<500` as `up`, `5xx`/dial/timeout as `down`, the
+  2 s client, and `[]` for an empty list; `GET /api/health` (including `405`)
+  and the `.tile-health` markup need tests. e2e `TestTileHealthDots` covers
+  up/down/unknown and the Online/Offline labels.
 - Keep the raw `101` WebSocket upgrade test passing. Browser-only behaviour
   belongs in `e2e/`; do not duplicate every unit test.
 

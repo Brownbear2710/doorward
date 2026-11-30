@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Brownbear2710/doorward/internal/config"
+	"github.com/Brownbear2710/doorward/internal/health"
 	"github.com/Brownbear2710/doorward/internal/services"
 )
 
@@ -126,7 +127,7 @@ func TestDashboard(t *testing.T) {
 	body := recorder.Body.String()
 	for _, want := range []string{
 		"Dashboard :: Home",
-		"Home Network Dashboard",
+		"Dashboard",
 		"data:image/svg+xml",
 		`href="http://10.28.95.1"`,
 		`href="/filebrowser"`,
@@ -191,12 +192,118 @@ func TestDashboard(t *testing.T) {
 			t.Errorf("dashboard body has %d %q hooks, want %d (one per service)", got, hook, wantHandles)
 		}
 	}
+	// Every tile carries exactly one health dot, starting unknown until the
+	// dashboard refreshes it from /api/health, with an accessible label.
+	for _, hook := range []string{`class="tile-health"`, `data-health="unknown"`} {
+		if got := strings.Count(body, hook); got != wantHandles {
+			t.Errorf("dashboard body has %d %q hooks, want %d (one per service)", got, hook, wantHandles)
+		}
+	}
+	for _, want := range []string{`role="img"`, `aria-label="Health unknown"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("dashboard body is missing %q", want)
+		}
+	}
 	// Only the two proxy tiles get the Proxied badge.
 	if got := strings.Count(body, `class="tile-badge"`); got != 2 {
 		t.Errorf("dashboard body has %d Proxied badges, want 2 (File Browser + ASCII)", got)
 	}
 	if got := strings.Count(body, `>Proxied</span>`); got != 2 {
 		t.Errorf("dashboard body has %d Proxied labels, want 2 (File Browser + ASCII)", got)
+	}
+}
+
+func TestHealthAPIReportsServiceStatus(t *testing.T) {
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer healthy.Close()
+	missing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer missing.Close()
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer failing.Close()
+
+	// A closed server keeps its URL but refuses connections, which stands in
+	// for a backend that is down.
+	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	dead.Close()
+
+	list := []services.Service{
+		{Name: "Healthy", URL: healthy.URL, Icon: "fa-solid fa-wifi"},
+		{Name: "Missing", URL: missing.URL, Icon: "fa-solid fa-book"},
+		{Name: "Failing", URL: failing.URL, Icon: "fa-solid fa-plug"},
+		{Name: "Dead", URL: dead.URL, Icon: "fa-solid fa-skull"},
+		{Name: "Local", URL: "/local", Icon: "fa-solid fa-house"},
+		{
+			Name: "Proxied", URL: dead.URL, Icon: "fa-solid fa-folder",
+			Proxy: "/proxied", Target: healthy.URL,
+		},
+	}
+	recorder := serve(t, mustServer(t, seedServices(t, list)), http.MethodGet, "/api/health")
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /api/health status = %d, want %d; body %q", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+	if got, want := recorder.Header().Get("Cache-Control"), "no-store"; got != want {
+		t.Errorf("Cache-Control = %q, want %q", got, want)
+	}
+
+	var got []health.Status
+	if err := json.Unmarshal(recorder.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode health %q: %v", recorder.Body.String(), err)
+	}
+	// Results must line up with the service list, and a proxied tile is probed
+	// at its target rather than at the dead URL the browser would visit.
+	want := []health.Status{
+		{Name: "Healthy", URL: healthy.URL, Status: health.Up},
+		{Name: "Missing", URL: missing.URL, Status: health.Up},
+		{Name: "Failing", URL: failing.URL, Status: health.Down},
+		{Name: "Dead", URL: dead.URL, Status: health.Down},
+		{Name: "Local", URL: "/local", Status: health.Unknown},
+		{Name: "Proxied", URL: dead.URL, Proxy: "/proxied", Status: health.Up},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("GET /api/health returned %d statuses, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("health[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestHealthAPIEmptyList(t *testing.T) {
+	recorder := serve(t, mustServer(t, config.Config{ServicesPath: tempServicesPath(t)}), http.MethodGet, "/api/health")
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /api/health status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if got := recorder.Body.String(); got != "[]" {
+		t.Errorf("body = %q, want %q", got, "[]")
+	}
+}
+
+func TestHealthAPIMethodNotAllowed(t *testing.T) {
+	handler := mustServer(t, config.Config{ServicesPath: tempServicesPath(t)})
+
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			recorder := serve(t, handler, method, "/api/health")
+
+			if recorder.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("%s /api/health status = %d, want %d", method, recorder.Code, http.StatusMethodNotAllowed)
+			}
+			if allow := recorder.Header().Get("Allow"); !strings.Contains(allow, http.MethodGet) {
+				t.Errorf("Allow = %q, want it to name GET", allow)
+			}
+		})
 	}
 }
 

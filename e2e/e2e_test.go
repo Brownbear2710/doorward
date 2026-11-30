@@ -991,6 +991,71 @@ func TestTileCopyAndProxiedBadge(t *testing.T) {
 	}
 }
 
+// TestTileHealthDots covers the initial /api/health refresh: a reachable
+// absolute tile is Online, a dead one is Offline, and a portal-relative tile
+// has nothing to probe, so it stays Health unknown.
+func TestTileHealthDots(t *testing.T) {
+	live := newStub(func(_ *stub, w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	t.Cleanup(live.Close)
+
+	dead := newStub(func(_ *stub, _ http.ResponseWriter, _ *http.Request) {})
+	dead.Close()
+
+	srv := startDoorwardWithSeed(t, []seedService{
+		{Name: "Online", URL: live.URL(), Icon: "fa-solid fa-wifi"},
+		{Name: "Offline", URL: dead.URL(), Icon: "fa-solid fa-plug"},
+		{Name: "Local", URL: "/local", Icon: "fa-solid fa-house"},
+	})
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	dots := page.Locator(".tile-health")
+	if err := expect.Locator(dots).ToHaveCount(3); err != nil {
+		t.Fatalf(".tile-health count: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if err := expect.Locator(dots.Nth(i)).ToBeVisible(); err != nil {
+			t.Fatalf(".tile-health %d visibility: %v", i, err)
+		}
+	}
+
+	// ToHaveAttribute auto-waits for the async fetch, so this exercises the
+	// initial refresh rather than the 30-second polling interval.
+	for _, want := range []struct{ name, health string }{
+		{"Online", "up"},
+		{"Offline", "down"},
+		{"Local", "unknown"},
+	} {
+		dot := page.Locator(`.tile[data-name="` + want.name + `"] .tile-health`)
+		if err := expect.Locator(dot).ToHaveAttribute("data-health", want.health); err != nil {
+			t.Fatalf("%s data-health: %v", want.name, err)
+		}
+	}
+
+	// The accessible label names the service so a screen reader can tell the
+	// dots apart; the title is the hover fallback.
+	for _, name := range []string{"Online", "Offline"} {
+		dot := page.Locator(`.tile[data-name="` + name + `"] .tile-health`)
+		label, err := dot.GetAttribute("aria-label")
+		if err != nil {
+			t.Fatalf("%s aria-label: %v", name, err)
+		}
+		title, err := dot.GetAttribute("title")
+		if err != nil {
+			t.Fatalf("%s title: %v", name, err)
+		}
+		if !strings.Contains(label, name) && !strings.Contains(title, name) {
+			t.Fatalf("%s dot label = %q, title = %q; want one to mention %s", name, label, title, name)
+		}
+	}
+}
+
 // TestEditingTileAccent covers the accent field round trip: editing ASCII
 // Studio saves a custom colour, keeps its redirect flag, and the reloaded tile
 // renders the new tint.

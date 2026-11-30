@@ -11,7 +11,7 @@
 <body>
 
     <header class="dashboard-header">
-        <h1>🏠 Home Network Dashboard</h1>
+        <h1>Dashboard</h1>
         <button type="button" class="edit-toggle" id="edit-toggle" aria-pressed="false">Edit</button>
     </header>
 
@@ -61,6 +61,7 @@
                     <span class="name">{{.Name}}</span>
                     {{if .Proxy}}<span class="tile-badge">Proxied</span>{{end}}
                 </a>
+                <span class="tile-health" data-health="unknown" role="img" aria-label="Health unknown" title="Health unknown"></span>
                 <button type="button" class="tile-copy" data-action="copy" aria-label="Copy URL for {{.Name}}" title="Copy URL">
                     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
                         <rect x="5" y="5" width="8" height="9" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>

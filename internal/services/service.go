@@ -16,9 +16,12 @@ import (
 // Service is one dashboard tile; the JSON tags match an optional services.json.
 // Proxy and Target are an optional pair that routes a path prefix to a backend.
 type Service struct {
-	Name   string `json:"name"`
-	URL    string `json:"url"`
-	Icon   string `json:"icon"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	Icon string `json:"icon"`
+	// Accent is an optional "#rrggbb" tile tint; empty means the dashboard
+	// default white #ffffff.
+	Accent string `json:"accent,omitempty"`
 	Proxy  string `json:"proxy,omitempty"`
 	Target string `json:"target,omitempty"`
 	// Redirect 301s the bare proxy prefix to prefix + "/" instead of proxying it,
@@ -59,6 +62,9 @@ func Validate(services []Service) error {
 			strings.TrimSpace(service.Icon) == "" {
 			return fmt.Errorf("service %d is missing name, url or icon", n)
 		}
+		if service.Accent != "" && !validAccent(service.Accent) {
+			return fmt.Errorf("service %d: accent must be a #rrggbb colour", n)
+		}
 		// Check this before the empty-pair skip: a redirect with no proxy would
 		// otherwise be accepted and then silently do nothing.
 		if service.Redirect && service.Proxy == "" {
@@ -85,6 +91,24 @@ func Validate(services []Service) error {
 		seen[service.Proxy] = n
 	}
 	return nil
+}
+
+// validAccent reports whether accent is "#" followed by six hex digits,
+// case-insensitively. It never normalises the stored value, so the dashboard
+// sees exactly what the JSON contained.
+func validAccent(accent string) bool {
+	if len(accent) != 7 || accent[0] != '#' {
+		return false
+	}
+	for i := 1; i < len(accent); i++ {
+		c := accent[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // validateProxy checks the prefix rules; the messages are appended to

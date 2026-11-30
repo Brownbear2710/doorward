@@ -17,9 +17,9 @@ neither backend needs a rebuild.
   proxy, including the `101 Switching Protocols` upgrade.
 - **Stdlib only** — no runtime dependencies; the dashboard template, CSS and
   JS are embedded in the executable.
-- **Runtime-editable services** — add, edit, remove and reorder tiles from the
-  dashboard itself, persisted to `services.json` next to the executable. A tile
-  can also claim a proxy prefix that starts working without a restart.
+- **Runtime-editable services** — add, edit, remove, recolour and reorder tiles
+  from the dashboard itself, persisted to `services.json` next to the executable.
+  A tile can also claim a proxy prefix that starts working without a restart.
 - **Configurable** — `PORT` in the environment controls the listener; proxy
   targets live in `services.json`.
 - **Small and boring** — request logging, graceful shutdown, and a `502` when a
@@ -236,6 +236,7 @@ no proxy routes.
     "name": "Demo App",
     "url": "/demo/",
     "icon": "fa-solid fa-flask",
+    "accent": "#ff8800",
     "proxy": "/demo",
     "target": "http://127.0.0.1:3000"
   }
@@ -246,6 +247,11 @@ no proxy routes.
 [Font Awesome](https://fontawesome.com/) class such as `fa-solid fa-folder`. All
 three must be non-blank. The first three entries reproduce the previous
 deployment's tiles and routes; the fourth adds a proxied app on `/demo`.
+
+`accent` is optional: a `#rrggbb` colour (six hex digits, case-insensitive) that
+tints that tile's icon, hover background, Proxied badge and Copy URL hover.
+Leave it out for the default white `#ffffff`. The editor preserves an existing
+accent and writes a custom one; saving the default omits it from the file.
 
 Icons are served by doorward, not a CDN: `/css/icons.css` and the
 `fa-solid-900.woff2` / `fa-brands-400.woff2` webfonts are embedded in the binary
@@ -335,7 +341,8 @@ is `[]`, never `null`. `PUT /api/services` takes the complete list with the same
 shape as `services.json`, validates it, persists it and hot-swaps the routes.
 The response is the saved list as JSON. Each entry may carry the optional
 `redirect` boolean; it is valid only with `proxy` and `target`, and a redirect
-without a proxy is rejected with `400`.
+without a proxy is rejected with `400`. The optional `accent` string must be a
+`#rrggbb` colour; any other value is also rejected with `400`.
 
 | Status | Meaning                                                                                       |
 | ------ | --------------------------------------------------------------------------------------------- |
@@ -446,6 +453,13 @@ no fixed ports. They cover:
 - the filter bar, filter status and no-match hooks, the remove confirmation
   dialog, and the reorder handles, hint and status hooks on a non-empty
   dashboard;
+- dashboard markup for the per-tile accent hooks (`#service-accent`,
+  `data-accent`, `--tile-accent`), the Proxied badge and Copy URL, plus the
+  accent rules living in `style.css` rather than an inline `<style>` block;
+- `accent` parsing and validation: a `#rrggbb` round trip, uppercase values
+  preserved, invalid values rejected with a field-naming message, and a
+  `PUT /api/services` save that persists the colour and rejects a bad one with
+  `400`;
 - a `redirect: true` service: the bare prefix returning `301` with the query
   preserved, while its subtree forwards the path and rewrites `Host`;
 - a normal service prefix forwarding the path unchanged, including
@@ -463,7 +477,9 @@ no fixed ports. They cover:
   validation failures, persistence across a restart, a hot-swapped proxy
   prefix, and a redirect round-trip;
 - a `101` WebSocket upgrade through the logging wrapper, using a raw TCP
-  handshake.
+  handshake;
+- browser tests (in `e2e/`) for view-mode Copy URL and the Proxied badge, and
+  for editing a tile's accent while keeping its `redirect`.
 
 ### Runtime smoke test (11 checks)
 
@@ -582,14 +598,22 @@ again. The toggle is an accident guard, not authentication; the
 install the **No services yet** panel explains the same, so the first entry
 needs no hand-written JSON. With edit mode on, choose **Add service**, type the
 name and URL, and pick an icon from the searchable Font Awesome picker; the full
-class is stored automatically. To proxy a prefix, fill in **Prefix** and
-**Target origin** as well. Tick the **Redirect** box when the backend only
-serves the trailing-slash form, as ASCII Studio does: the bare prefix then
-`301`s to `<prefix>/` with the query preserved, while `<prefix>/` proxies. Leave
-it clear, as File Browser does, to proxy the bare prefix too. The tile and the
-route work as soon as the dialog closes, because the save goes through
-`PUT /api/services` and lands in `services.json`; the reload returns to
+class is stored automatically. The **Accent colour** field preloads the tile's
+accent or the default white `#ffffff`; choose another colour to tint that tile,
+and leaving the default keeps `accent` out of the saved file. To proxy a prefix,
+fill in **Prefix** and **Target origin** as well. Tick the **Redirect** box when
+the backend only serves the trailing-slash form, as ASCII Studio does: the bare
+prefix then `301`s to `<prefix>/` with the query preserved, while `<prefix>/`
+proxies. Leave it clear, as File Browser does, to proxy the bare prefix too. The
+tile and the route work as soon as the dialog closes, because the save goes
+through `PUT /api/services` and lands in `services.json`; the reload returns to
 view-only mode.
+
+Every tile keeps a **Copy URL** control in view-only mode: it copies the tile's
+absolute address, using the async clipboard where available and a hidden
+textarea plus `document.execCommand("copy")` on plain-HTTP LAN origins. A tile
+whose service has `proxy` and `target` also carries a **Proxied** badge, marking
+the entries doorward itself serves.
 
 Once at least one service exists, a filter box appears above the grid. The
 filter narrows the tiles to matching names on each keystroke; press `/`

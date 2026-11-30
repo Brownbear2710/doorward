@@ -6,67 +6,7 @@
     <title>Dashboard :: Home</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='%233b82f6'><path d='M277.8 8.6c-12.3-11.4-31.3-11.4-43.5 0l-224 208c-9.6 9-12.8 22.9-8 35.1S18.8 272 32 272l16 0 0 176c0 35.3 28.7 64 64 64l288 0c35.3 0 64-28.7 64-64l0-176 16 0c13.2 0 25-8.1 29.8-20.3s1.6-26.2-8-35.1l-224-208zM240 320l32 0c26.5 0 48 21.5 48 48l0 96-128 0 0-96c0-26.5 21.5-48 48-48z'/></svg>">
     <link rel="stylesheet" href="/css/icons.css">
-    <!-- Loaded before the inline block so the page's original body/grid rules keep winning. -->
     <link rel="stylesheet" href="/css/style.css">
-
-    <style>
-        body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background-color: #121212;
-            color: #ffffff;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            min-height: 100vh;
-            margin: 0;
-        }
-        h1 {
-            margin-bottom: 2rem;
-            color: #00adb5;
-        }
-        .grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 20px;
-            width: 90%;
-            max-width: 800px;
-        }
-        .btn {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            padding: 25px;
-            background-color: #1e1e1e;
-            color: white;
-            text-decoration: none;
-            border-radius: 12px;
-            border: 2px solid #333;
-            transition: all 0.3s ease;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
-        }
-        .btn:hover {
-            transform: translateY(-5px);
-            background-color: #00adb5;
-            border-color: #00adb5;
-            box-shadow: 0 8px 15px rgba(0, 173, 181, 0.4);
-        }
-        /* Style the FontAwesome icons */
-        .icon {
-            font-size: 2.5rem;
-            margin-bottom: 15px;
-            color: #00adb5; /* Matches the theme color */
-            transition: color 0.3s ease;
-        }
-        .btn:hover .icon {
-            color: #ffffff; /* Turns white when button is hovered */
-        }
-        .name {
-            font-weight: bold;
-            font-size: 1.1rem;
-        }
-    </style>
 </head>
 <body>
 
@@ -99,12 +39,13 @@
         <p class="filter-empty" id="filter-empty" hidden></p>
         <p class="visually-hidden" id="reorder-hint">Drag a tile handle to reorder, or focus a handle and use the arrow keys.</p>
         <p class="reorder-status" id="reorder-status" role="status" aria-live="polite"></p>
+        <p class="visually-hidden" id="copy-status" role="status" aria-live="polite"></p>
     </div>
     {{end}}
 
     <div class="grid" id="service-grid">
         {{range .Services}}
-            <div class="tile" data-name="{{.Name}}" data-link="{{.URL}}" data-icon-class="{{.Icon}}" data-proxy="{{.Proxy}}" data-target="{{.Target}}" data-redirect="{{.Redirect}}">
+            <div class="tile" data-name="{{.Name}}" data-link="{{.URL}}" data-icon-class="{{.Icon}}" data-accent="{{.Accent}}" data-proxy="{{.Proxy}}" data-target="{{.Target}}" data-redirect="{{.Redirect}}"{{if .Accent}} style="--tile-accent: {{.Accent}}"{{end}}>
                 <button type="button" class="tile-handle" data-action="reorder" aria-label="Reorder {{.Name}}" aria-describedby="reorder-hint" title="Drag to reorder, or use the arrow keys">
                     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
                         <circle cx="5.5" cy="4.5" r="1.4" fill="currentColor"/>
@@ -118,7 +59,14 @@
                 <a href="{{.URL}}" target="_self" class="btn">
                     <i class="{{.Icon}} icon"></i>
                     <span class="name">{{.Name}}</span>
+                    {{if .Proxy}}<span class="tile-badge">Proxied</span>{{end}}
                 </a>
+                <button type="button" class="tile-copy" data-action="copy" aria-label="Copy URL for {{.Name}}" title="Copy URL">
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                        <rect x="5" y="5" width="8" height="9" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>
+                        <path d="M11 5V3.6A1.6 1.6 0 0 0 9.4 2H4.6A1.6 1.6 0 0 0 3 3.6v7.8A1.6 1.6 0 0 0 4.6 13H5" fill="none" stroke="currentColor" stroke-width="1.4"/>
+                    </svg>
+                </button>
                 <div class="tile-actions">
                     <button type="button" class="tile-action" data-action="edit" aria-label="Edit {{.Name}}">
                         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
@@ -172,6 +120,12 @@
                         </div>
                     </div>
                     <span class="editor-hint">Pick an icon above. Its full Font Awesome class is saved automatically.</span>
+                </div>
+
+                <div class="editor-field">
+                    <label class="editor-label" for="service-accent">Accent colour</label>
+                    <input type="color" id="service-accent" name="accent" value="#ffffff">
+                    <span class="editor-hint">Used for this tile's icon, hover and Proxied badge. Defaults to white.</span>
                 </div>
 
                 <fieldset class="editor-proxy">

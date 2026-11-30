@@ -155,14 +155,23 @@ func TestDashboard(t *testing.T) {
 		`id="confirm-status"`,
 		`id="confirm-cancel"`,
 		`id="confirm-remove"`,
+		`class="tile-copy"`,
+		`data-action="copy"`,
+		`aria-label="Copy URL for Router Admin"`,
+		`id="copy-status"`,
+		`id="service-accent"`,
+		`value="#ffffff"`,
+		`class="tile-badge"`,
+		`>Proxied</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard body is missing %q", want)
 		}
 	}
 	// Icons ship from the embedded /css/icons.css, so the page must not reach
-	// out to a CDN, and the empty state belongs only to the no-services page.
-	for _, unwanted := range []string{"cdnjs.cloudflare.com", `id="empty-state"`} {
+	// out to a CDN, the empty state belongs only to the no-services page, and
+	// the accent styles stay in style.css rather than an inline <style> block.
+	for _, unwanted := range []string{"cdnjs.cloudflare.com", `id="empty-state"`, "<style>"} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("dashboard body unexpectedly contains %q", unwanted)
 		}
@@ -174,6 +183,63 @@ func TestDashboard(t *testing.T) {
 		if got := strings.Count(body, hook); got != wantHandles {
 			t.Errorf("dashboard body has %d %q hooks, want %d (one per service)", got, hook, wantHandles)
 		}
+	}
+	// Every tile also offers Copy URL and carries its own accent slot; the
+	// default list leaves accents empty, so the attribute renders as "".
+	for _, hook := range []string{`class="tile-copy"`, `data-action="copy"`, `data-accent=""`} {
+		if got := strings.Count(body, hook); got != wantHandles {
+			t.Errorf("dashboard body has %d %q hooks, want %d (one per service)", got, hook, wantHandles)
+		}
+	}
+	// Only the two proxy tiles get the Proxied badge.
+	if got := strings.Count(body, `class="tile-badge"`); got != 2 {
+		t.Errorf("dashboard body has %d Proxied badges, want 2 (File Browser + ASCII)", got)
+	}
+	if got := strings.Count(body, `>Proxied</span>`); got != 2 {
+		t.Errorf("dashboard body has %d Proxied labels, want 2 (File Browser + ASCII)", got)
+	}
+}
+
+func TestDashboardRendersAccentAndBadge(t *testing.T) {
+	cfg := seedServices(t, []services.Service{
+		{Name: "Accented", URL: "/accented", Icon: "fa-solid fa-wifi", Accent: "#ff8800"},
+		{Name: "Proxied", URL: "/proxied/", Icon: "fa-solid fa-folder", Proxy: "/proxied", Target: "http://127.0.0.1:9", Accent: "#22cc88"},
+	})
+	recorder := serve(t, mustServer(t, cfg), http.MethodGet, "/")
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+
+	body := recorder.Body.String()
+	for _, want := range []string{
+		`data-accent="#ff8800"`,
+		`style="--tile-accent: #ff8800"`,
+		`data-accent="#22cc88"`,
+		`style="--tile-accent: #22cc88"`,
+		`aria-label="Copy URL for Accented"`,
+		`id="service-accent"`,
+		`value="#ffffff"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("dashboard body is missing %q", want)
+		}
+	}
+	// Only the proxied service gets a badge. Its name is also "Proxied", so
+	// count the full badge markup rather than the bare label text.
+	if got := strings.Count(body, `class="tile-badge"`); got != 1 {
+		t.Errorf("dashboard body has %d Proxied badges, want 1", got)
+	}
+	if got := strings.Count(body, `<span class="tile-badge">Proxied</span>`); got != 1 {
+		t.Errorf("dashboard body has %d Proxied badge labels, want 1", got)
+	}
+	if got := strings.Count(body, `id="service-accent"`); got != 1 {
+		t.Errorf("dashboard body has %d accent inputs, want 1", got)
+	}
+	// A CSS custom property is a safe style value; ZgotmplZ means html/template
+	// rejected the accent and the tile would lose its tint.
+	if strings.Contains(body, "ZgotmplZ") {
+		t.Errorf("dashboard body contains ZgotmplZ:\n%s", body)
 	}
 }
 
@@ -319,8 +385,16 @@ func TestStaticCSS(t *testing.T) {
 	if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/css") {
 		t.Errorf("Content-Type = %q, want text/css", got)
 	}
-	if body := recorder.Body.String(); !strings.Contains(body, "background-color: #121212") {
+	body := recorder.Body.String()
+	if !strings.Contains(body, "background-color: #121212") {
 		t.Errorf("style.css body does not look like the dashboard stylesheet")
+	}
+	// The per-tile accent, Proxied badge and Copy URL control all read from
+	// the same stylesheet, with --tile-accent falling back to the default.
+	for _, want := range []string{"--accent: #ffffff", ".tile-badge", ".tile-copy", "var(--tile-accent)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("style.css is missing %q", want)
+		}
 	}
 }
 
@@ -723,6 +797,42 @@ func TestServicesAPIPersistsAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestServicesAPIPersistsAccent(t *testing.T) {
+	path := tempServicesPath(t)
+	handler := mustServer(t, config.Config{ServicesPath: path})
+
+	docs := services.Service{
+		Name: "Docs", URL: "https://example.test/docs", Icon: "fa-solid fa-book", Accent: "#ff8800",
+	}
+	recorder := serveJSON(t, handler, http.MethodPut, "/api/services", mustJSON(t, []services.Service{docs}))
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("PUT /api/services status = %d, want %d; body %q", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	assertServicesEqual(t, decodeServiceList(t, recorder), []services.Service{docs})
+
+	recorder = serve(t, handler, http.MethodGet, "/api/services")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /api/services status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	assertServicesEqual(t, decodeServiceList(t, recorder), []services.Service{docs})
+
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s after PUT: %v", path, err)
+	}
+	if !strings.Contains(string(saved), `"accent": "#ff8800"`) {
+		t.Errorf("saved services.json is missing \"accent\": \"#ff8800\":\n%s", saved)
+	}
+
+	page := serve(t, handler, http.MethodGet, "/").Body.String()
+	for _, want := range []string{`data-accent="#ff8800"`, `style="--tile-accent: #ff8800"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("dashboard after PUT is missing %q", want)
+		}
+	}
+}
+
 func TestServicesAPIRejectsInvalidLists(t *testing.T) {
 	tests := []struct {
 		name string
@@ -735,6 +845,8 @@ func TestServicesAPIRejectsInvalidLists(t *testing.T) {
 		{"null body", `null`, "body is not a service list"},
 		{"blank name", `[{"name":"  ","url":"/a","icon":"i"}]`, "missing name"},
 		{"missing icon", `[{"name":"A","url":"/a"}]`, "missing name"},
+		{"accent not hex", `[{"name":"A","url":"/a","icon":"i","accent":"teal"}]`, "accent"},
+		{"accent too short", `[{"name":"A","url":"/a","icon":"i","accent":"#12345"}]`, "accent"},
 		{"proxy without target", `[{"name":"A","url":"/a","icon":"i","proxy":"/demo"}]`, "proxy requires target"},
 		{"target without proxy", `[{"name":"A","url":"/a","icon":"i","target":"http://127.0.0.1:3000"}]`, "target requires proxy"},
 		{"redirect without proxy", `[{"name":"A","url":"/a","icon":"i","redirect":true}]`, "redirect requires proxy"},

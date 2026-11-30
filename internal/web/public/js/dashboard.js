@@ -18,12 +18,14 @@
     var apiURL = "/api/services";
     var reservedPrefixes = ["api", "css", "js"];
     var staleListMessage = "The service list was changed elsewhere. Reload the page and try again.";
+    var defaultAccent = "#ffffff";
 
     function serviceFromTile(tile) {
         return {
             name: tile.dataset.name || "",
             url: tile.dataset.link || "",
             icon: tile.dataset.iconClass || "",
+            accent: tile.dataset.accent || "",
             proxy: tile.dataset.proxy || "",
             target: tile.dataset.target || "",
             redirect: tile.dataset.redirect === "true"
@@ -44,6 +46,7 @@
             a.name === b.name &&
             a.url === b.url &&
             a.icon === b.icon &&
+            (a.accent || "") === (b.accent || "") &&
             (a.proxy || "") === (b.proxy || "") &&
             (a.target || "") === (b.target || "") &&
             Boolean(a.redirect) === Boolean(b.redirect);
@@ -203,6 +206,7 @@
         var nameInput = document.getElementById("service-name");
         var urlInput = document.getElementById("service-url");
         var iconInput = document.getElementById("service-icon");
+        var accentInput = document.getElementById("service-accent");
         var proxyInput = document.getElementById("service-proxy");
         var targetInput = document.getElementById("service-target");
         var redirectInput = document.getElementById("service-redirect");
@@ -222,6 +226,9 @@
         var filterStatus = document.getElementById("filter-status");
         var filterEmpty = document.getElementById("filter-empty");
         var reorderStatus = document.getElementById("reorder-status");
+        // The copy status line is optional: an empty dashboard has no tiles to
+        // copy, so it may be absent.
+        var copyStatus = document.getElementById("copy-status");
         var confirmDialog = document.getElementById("confirm-dialog");
         var confirmTitle = document.getElementById("confirm-title");
         var confirmMessage = document.getElementById("confirm-message");
@@ -231,7 +238,7 @@
 
         // The script may be loaded on pages without the dashboard or editor.
         if (!grid || !dialog || !form || !title || !nameInput || !urlInput ||
-            !iconInput || !proxyInput || !targetInput || !redirectInput || !preview || !iconChoose ||
+            !iconInput || !accentInput || !proxyInput || !targetInput || !redirectInput || !preview || !iconChoose ||
             !iconName || !iconPicker || !iconSearch || !iconList || !iconEmpty ||
             !statusLine || !saveButton || !cancelButton || !addButton || !editToggle ||
             !confirmDialog || !confirmTitle || !confirmMessage || !confirmStatus ||
@@ -622,6 +629,7 @@
             ghost.removeAttribute("data-name");
             ghost.removeAttribute("data-link");
             ghost.removeAttribute("data-icon-class");
+            ghost.removeAttribute("data-accent");
             ghost.removeAttribute("data-proxy");
             ghost.removeAttribute("data-target");
             ghost.removeAttribute("data-redirect");
@@ -897,6 +905,7 @@
         function updatePreview() {
             var icon = iconInput.value.trim();
             preview.className = icon ? "editor-preview-icon " + icon : "editor-preview-icon";
+            preview.style.color = accentInput.value || defaultAccent;
             iconName.textContent = iconLabel(icon);
         }
 
@@ -921,6 +930,7 @@
                 name: nameInput.value.trim(),
                 url: urlInput.value.trim(),
                 icon: iconInput.value.trim(),
+                accent: accentInput.value.trim() || defaultAccent,
                 proxy: proxyInput.value.trim(),
                 target: targetInput.value.trim(),
                 redirect: redirectInput.checked
@@ -934,6 +944,12 @@
 
         function toPayload(values) {
             var service = { name: values.name, url: values.url, icon: values.icon };
+            // The default accent is what an unset tile already renders, so it
+            // is omitted and keeps the persisted list unchanged.
+            var accent = String(values.accent || "").toLowerCase();
+            if (accent && accent !== defaultAccent) {
+                service.accent = accent;
+            }
             // The API rejects one proxy field without the other, and empty keys
             // should be omitted from the persisted list.
             if (values.proxy && values.target) {
@@ -956,6 +972,7 @@
             nameInput.value = (service && service.name) || "";
             urlInput.value = (service && service.url) || "";
             iconInput.value = (service && service.icon) || "";
+            accentInput.value = (service && service.accent) || defaultAccent;
             proxyInput.value = (service && service.proxy) || "";
             targetInput.value = (service && service.target) || "";
             redirectInput.checked = Boolean(service && service.redirect);
@@ -992,6 +1009,8 @@
             setStatus("", "info");
             closePicker();
             preview.className = "editor-preview-icon";
+            preview.style.color = "";
+            accentInput.value = defaultAccent;
             iconName.textContent = "Choose an icon";
             addButton.disabled = false;
             iconChoose.disabled = false;
@@ -1019,6 +1038,7 @@
                 nameInput.value = service.name || "";
                 urlInput.value = service.url || "";
                 iconInput.value = service.icon || "";
+                accentInput.value = service.accent || defaultAccent;
                 proxyInput.value = service.proxy || "";
                 targetInput.value = service.target || "";
                 redirectInput.checked = Boolean(service.redirect);
@@ -1158,19 +1178,104 @@
             }
         }
 
+        // Tiles carry a root-relative or absolute link; resolving against the
+        // page makes the copied value usable from chat or a terminal.
+        function absoluteTileURL(tile) {
+            var link = tile.dataset.link || "";
+            try {
+                return new URL(link, window.location.href).href;
+            } catch (err) {
+                return link;
+            }
+        }
+
+        function setCopyStatus(text) {
+            if (!copyStatus) {
+                return;
+            }
+            copyStatus.textContent = text;
+        }
+
+        // The dashboard is served over plain HTTP on the LAN, where the async
+        // clipboard is unavailable, so keep a selection-based fallback.
+        function legacyCopy(text) {
+            var area = document.createElement("textarea");
+            area.value = text;
+            area.setAttribute("readonly", "");
+            area.style.position = "fixed";
+            area.style.top = "-1000px";
+            area.style.opacity = "0";
+            document.body.appendChild(area);
+            var copied = false;
+            try {
+                area.select();
+                copied = typeof document.execCommand === "function" &&
+                    document.execCommand("copy");
+            } catch (err) {
+                copied = false;
+            }
+            if (area.parentNode) {
+                area.parentNode.removeChild(area);
+            }
+            return copied;
+        }
+
+        function markCopied(button) {
+            button.classList.add("is-copied");
+            setTimeout(function () {
+                button.classList.remove("is-copied");
+            }, 1500);
+        }
+
+        function copyTileURL(tile, button) {
+            var url = absoluteTileURL(tile);
+
+            function succeed() {
+                setCopyStatus("URL copied.");
+                markCopied(button);
+            }
+
+            function fallback() {
+                if (legacyCopy(url)) {
+                    succeed();
+                } else {
+                    setCopyStatus("Could not copy the URL.");
+                }
+            }
+
+            try {
+                if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                    navigator.clipboard.writeText(url).then(succeed, fallback);
+                    return;
+                }
+            } catch (err) {
+                // Fall through to the selection-based copy.
+            }
+            fallback();
+        }
+
         grid.addEventListener("click", function (event) {
             var button = event.target && event.target.closest
                 ? event.target.closest("button[data-action]")
                 : null;
-            if (!button || !grid.contains(button) || !state.editing || state.busy) {
+            if (!button || !grid.contains(button) || state.busy) {
                 return;
             }
             var tile = button.closest(".tile");
             if (!tile) {
                 return;
             }
-            event.preventDefault();
             var action = button.dataset.action;
+            // Copy is view-mode behaviour: it must work without the Edit toggle.
+            if (action === "copy") {
+                event.preventDefault();
+                copyTileURL(tile, button);
+                return;
+            }
+            if (!state.editing) {
+                return;
+            }
+            event.preventDefault();
             if (action === "edit") {
                 beginEdit(tile);
             } else if (action === "remove") {
@@ -1346,6 +1451,7 @@
         dialog.addEventListener("close", resetEditor);
         form.addEventListener("submit", onSubmit);
         iconInput.addEventListener("input", updatePreview);
+        accentInput.addEventListener("input", updatePreview);
         proxyInput.addEventListener("input", function () {
             syncURLRequired();
             syncRedirect();

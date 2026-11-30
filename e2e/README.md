@@ -4,12 +4,14 @@ A real-browser suite for the doorward front door, written with
 [Playwright for Go](https://github.com/mxschmitt/playwright-go). It
 builds the root `doorward` binary, writes a `services.json` with the three
 deployment services whose proxy targets are two in-process stub backends, and
-drives headless Chromium through the dashboard, both proxies, the bare `/ascii`
-redirect, a WebSocket upgrade, the embedded static assets, the self-hosted icon
-fonts, the empty intro state, tile filtering with the `/` shortcut, the styled
-remove dialog, and two dashboard editor round trips: adding and removing a
-service, and editing ASCII Studio without dropping its `redirect` flag, plus a
-phone-sized editor whose footer actions stay visible when the viewport shrinks.
+drives headless Chromium through the dashboard and its view-only Edit gate, both
+proxies, the bare `/ascii` redirect, a WebSocket upgrade, the embedded static
+assets, the self-hosted icon fonts, the empty intro state, tile filtering with
+the `/` shortcut, the styled remove dialog, edit-mode drag before and after a
+target plus keyboard reordering, and two dashboard editor round trips: adding
+and removing a service, and editing ASCII Studio without dropping its
+`redirect` flag, plus a phone-sized editor whose footer actions stay visible
+when the viewport shrinks.
 
 Every tile and proxy route is data-driven, so the suite no longer sets
 `FILEBROWSER_URL` or `ASCII_URL`; both variables are retired. The harness seeds
@@ -23,10 +25,14 @@ dependency-free and a plain `go test ./...` never compiles it.
 
 | Test | Request | Assertion |
 |---|---|---|
-| `TestDashboardShowsTiles` | `GET /` | title `Dashboard :: Home`; exactly three `a.btn` tiles with `href` `http://10.28.95.1`, `/filebrowser`, `/ascii/` (and matching names); `.tile[data-name="ASCII Studio"]` has `data-redirect="true"` and `.tile[data-name="File Browser"]` has `data-redirect="false"`; no `#empty-state`; `#service-filter` is visible |
+| `TestDashboardShowsTiles` | `GET /` | title `Dashboard :: Home`; exactly three `a.btn` tiles with `href` `http://10.28.95.1`, `/filebrowser`, `/ascii/` (and matching names); `.tile[data-name="ASCII Studio"]` has `data-redirect="true"` and `.tile[data-name="File Browser"]` has `data-redirect="false"`; no `#empty-state`; `#service-filter` is visible; `#edit-toggle` is visible with text `Edit`; `#add-service` is hidden; zero `.tile-actions` are visible |
+| `TestEditModeGatesEditing` | `GET /`, hover a tile, click `#edit-toggle`, open and cancel remove, click Done, resize to 390x600 and repeat | View mode: toggle `Edit` with `aria-pressed="false"`, `#add-service` hidden, zero visible `.tile-actions`, and hover leaves them `visibility: hidden`. Edit mode: toggle `Done` with `aria-pressed="true"`, add visible, three visible `.tile-actions`; `#confirm-dialog` opens for remove and Cancel keeps edit mode active. Done hides Add and all actions. At 390x600 view mode stays at zero actions and Edit/Done still reveal and hide them |
 | `TestIconsAreSelfHosted` | `GET /`; wait for `document.fonts.ready`, read the Router Admin `fa-wifi` glyph, load both families | `::before` content is a glyph; family contains `Font Awesome 6 Free`; both `document.fonts.load` calls return a face; loaded resources include `/css/icons.css`, `/css/fa-solid-900.woff2` and `/css/fa-brands-400.woff2`; no request leaves the doorward origin |
-| `TestEmptyDashboardIntro` | start with `services.json` = `[]`, `GET /`, click `#add-service` | `#empty-state` visible with `#empty-title` `No services yet`; zero `a.btn`; no `#service-filter`; `#add-service` opens `#service-editor`, and Cancel closes it |
-| `TestFilterTilesAndSlashShortcut` | press `/`, type `ascii`, fill `zzz`, press Escape; then press `/` inside `#service-name` | `/` focuses `#service-filter`; `ascii` leaves one visible `.tile` (ASCII Studio) and status `1 of 3 services`; `zzz` leaves none and shows `#filter-empty`; Escape clears and restores three tiles; `/` in the editor stays literal and keeps focus |
+| `TestEmptyDashboardIntro` | start with `services.json` = `[]`, `GET /`, click `#edit-toggle`, click `#add-service`, cancel, click Done | `#empty-state` visible with `#empty-title` `No services yet` and copy mentioning **Edit**; zero `a.btn`; no `#service-filter`; `#add-service` starts hidden, Edit reveals it, it opens `#service-editor`, Cancel closes it, and Done hides Add again |
+| `TestFilterTilesAndSlashShortcut` | press `/`, type `ascii`, fill `zzz`, press Escape; click `#edit-toggle`, open Add service, then press `/` inside `#service-name` | `/` focuses `#service-filter`; `ascii` leaves one visible `.tile` (ASCII Studio) and status `1 of 3 services`; `zzz` leaves none and shows `#filter-empty`; Escape clears and restores three tiles; `/` in the editor stays literal and keeps focus |
+| `TestReorderingTilesPersists` | `GET /`, click `#edit-toggle`, drag the ASCII Studio handle before the Router Admin tile, wait for `Order saved.`, then drag the File Browser handle before Router Admin again in the same Edit session | view mode starts with zero visible `.tile-handle`; Edit reveals three; `.tile-ghost` is present while dragging and gone after release; first order ASCII Studio, Router Admin, File Browser; Edit mode remains (Done plus three visible handles); second order ASCII Studio, File Browser, Router Admin; `services.json` matches both orders; no reload |
+| `TestKeyboardReorderingPersists` | `GET /`, click `#edit-toggle`, focus the ASCII Studio handle, press `ArrowUp`, wait for `Order saved.` | three `#service-grid .tile` tiles ordered Router Admin, ASCII Studio, File Browser; `services.json` matches; Edit mode remains with Done and three visible handles |
+| `TestReorderingTileLaterPersists` | `GET /`, click `#edit-toggle`, drag the Router Admin handle onto the right half of the File Browser tile, wait for `Order saved.` | three `#service-grid .tile` tiles ordered File Browser, Router Admin, ASCII Studio; `services.json` matches; Edit mode remains with Done and three visible handles |
 | `TestASCIITileNavigates` | click the `/ascii/` tile | final URL ends `/ascii/`; body contains `STUB-ASCII` |
 | `TestASCIIAssetKeepsPrefix` | `GET /ascii/`, then `/ascii/assets/app.js` | the page executes the script tag (`window.__asciiLoaded`); asset is `200` and contains `__asciiLoaded`; the ASCII stub recorded exactly `/ascii/assets/app.js` |
 | `TestBareASCIIRedirectPreservesQuery` | `GET /ascii?x=1` | lands on `/ascii/?x=1` (301 followed, query preserved) and renders `STUB-ASCII` |
@@ -34,9 +40,9 @@ dependency-free and a plain `go test ./...` never compiles it.
 | `TestFileBrowserTileAndHealth` | click the `/filebrowser` tile, then `/filebrowser/health` | final URL `/filebrowser/`; body contains `STUB-FILEBROWSER`; health is `200 application/json` with `{"status":"ok"}`; stub recorded `/filebrowser/health` |
 | `TestElectricityRemainsUnmounted` | `GET /electricity` | `404` (parity with the Express dashboard) |
 | `TestStaticCSSIsServed` | `GET /css/style.css` | `200` with a `text/css` content type |
-| `TestDashboardAddsAndRemovesService` | click `#add-service`, fill name/URL, open `#service-icon-choose`, search `flask`, pick `.icon-option[data-icon="fa-solid fa-flask"]`, save; then remove via the tile action and `#confirm-dialog` | `#service-icon` = `fa-solid fa-flask`; 4 `a.btn` tiles and an `a.btn[href="/demo/"]` reading `E2E Service`; `services.json` contains `E2E Service` and `"icon": "fa-solid fa-flask"`; a reload still shows 4 tiles; Cancel in `#confirm-dialog` keeps all 4; `#confirm-remove` yields 3 tiles, no `/demo/` tile, and `E2E Service` gone from `services.json` |
-| `TestEditingASCIIKeepsRedirect` | hover `.tile[data-name="ASCII Studio"]`, click `button[data-action="edit"]`, wait for `#service-save`, verify `#service-redirect`, save; then `GET /ascii?x=1` without following redirects | `#service-redirect` is checked; 3 `a.btn` tiles after the reload; `services.json` still has `"redirect": true`, `"proxy": "/ascii"` and the ASCII stub target; `GET /ascii?x=1` is `301` with `Location: /ascii/?x=1` |
-| `TestEditorActionsStayVisibleOnMobile` | `page.SetViewportSize(390, 600)` before `GET /`, click `#add-service`, read `.editor-body`; shrink 390x600 → 390x400 → 390x220 (simulated keyboard), then click `#service-cancel` | At all three sizes `#service-save` and `#service-cancel` have a positive bounding box fully inside the viewport, and `document.elementFromPoint` at each centre returns the button; `.editor-body` computes `overflow-y: auto` with `scrollHeight > clientHeight`, so only the fields scroll; the 400px and 220px panes report `visualViewport.height` within their size and keep the footer hit-testable; Cancel closes the editor |
+| `TestDashboardAddsAndRemovesService` | click `#edit-toggle`, click `#add-service`, fill name/URL, open `#service-icon-choose`, search `flask`, pick `.icon-option[data-icon="fa-solid fa-flask"]`, save; after the reload click `#edit-toggle` again, then remove via the tile action and `#confirm-dialog` | `#service-icon` = `fa-solid fa-flask`; 4 `a.btn` tiles and an `a.btn[href="/demo/"]` reading `E2E Service`; `services.json` contains `E2E Service` and `"icon": "fa-solid fa-flask"`; a reload still shows 4 tiles in view-only mode; Cancel in `#confirm-dialog` keeps all 4; `#confirm-remove` yields 3 tiles, no `/demo/` tile, and `E2E Service` gone from `services.json` |
+| `TestEditingASCIIKeepsRedirect` | click `#edit-toggle`, hover `.tile[data-name="ASCII Studio"]`, click `button[data-action="edit"]`, wait for `#service-save`, verify `#service-redirect`, save; then `GET /ascii?x=1` without following redirects | `#service-redirect` is checked; 3 `a.btn` tiles after the reload; `services.json` still has `"redirect": true`, `"proxy": "/ascii"` and the ASCII stub target; `GET /ascii?x=1` is `301` with `Location: /ascii/?x=1` |
+| `TestEditorActionsStayVisibleOnMobile` | `page.SetViewportSize(390, 600)` before `GET /`, click `#edit-toggle`, click `#add-service`, read `.editor-body`; shrink 390x600 → 390x400 → 390x220 (simulated keyboard), then click `#service-cancel` | At all three sizes `#service-save` and `#service-cancel` have a positive bounding box fully inside the viewport, and `document.elementFromPoint` at each centre returns the button; `.editor-body` computes `overflow-y: auto` with `scrollHeight > clientHeight`, so only the fields scroll; the 400px and 220px panes report `visualViewport.height` within their size and keep the footer hit-testable; Cancel closes the editor |
 
 Every test gets a fresh browser context. No test uses a fixed port: the harness
 asks the OS for a free loopback port and writes `PORT` into the child
@@ -138,7 +144,7 @@ offline once the browser is cached.
 
 ## Files
 
-- `e2e_test.go` — the fourteen browser tests.
+- `e2e_test.go` — the eighteen browser tests.
 - `harness_test.go` — `TestMain`, binary build, server lifecycle, Playwright
   startup, per-test contexts, cleanup and polling helpers.
 - `support_test.go` — assertion polling, header lookup and the concurrency-safe

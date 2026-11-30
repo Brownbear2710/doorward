@@ -141,6 +141,14 @@ func TestDashboard(t *testing.T) {
 		`id="service-filter"`,
 		`id="filter-status"`,
 		`id="filter-empty"`,
+		`class="tile-handle"`,
+		`data-action="reorder"`,
+		`aria-label="Reorder Router Admin"`,
+		`aria-describedby="reorder-hint"`,
+		`id="reorder-hint"`,
+		`id="reorder-status"`,
+		`id="edit-toggle"`,
+		`aria-pressed="false"`,
 		`id="confirm-dialog"`,
 		`id="confirm-title"`,
 		`id="confirm-message"`,
@@ -159,6 +167,14 @@ func TestDashboard(t *testing.T) {
 			t.Errorf("dashboard body unexpectedly contains %q", unwanted)
 		}
 	}
+	// Each service tile gets exactly one reorder handle, and the hint each
+	// handle points at is rendered once by the populated toolbar.
+	wantHandles := len(defaultServices())
+	for _, hook := range []string{`class="tile-handle"`, `data-action="reorder"`, `aria-describedby="reorder-hint"`} {
+		if got := strings.Count(body, hook); got != wantHandles {
+			t.Errorf("dashboard body has %d %q hooks, want %d (one per service)", got, hook, wantHandles)
+		}
+	}
 }
 
 func TestNewWithMissingServicesFileServesEmptyDashboard(t *testing.T) {
@@ -174,14 +190,26 @@ func TestNewWithMissingServicesFileServesEmptyDashboard(t *testing.T) {
 		`id="empty-title"`,
 		"No services yet",
 		`id="add-service"`,
+		`id="edit-toggle"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("empty dashboard body is missing %q", want)
 		}
 	}
+	// The add tile exists but starts hidden: the Edit toggle reveals it.
+	if !strings.Contains(body, `id="add-service" aria-haspopup="dialog" hidden`) {
+		t.Error("empty dashboard add tile did not start hidden")
+	}
 	// The filter bar is rendered only when there are services to filter.
 	if strings.Contains(body, `id="service-filter"`) {
 		t.Error("empty dashboard rendered the filter bar")
+	}
+	// Reorder controls belong to the populated grid: no handle, hint or status
+	// exists when there is nothing to drag.
+	for _, unwanted := range []string{"tile-handle", "reorder-hint", "reorder-status", `data-action="reorder"`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("empty dashboard unexpectedly contains %q", unwanted)
+		}
 	}
 	// The add tile is a button; every service tile is an <a class="btn">. With
 	// no services.json there must be none.

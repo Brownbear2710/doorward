@@ -60,6 +60,7 @@ go build -o doorward.exe .
 .\doorward.exe -version
 $env:PORT = "8080"
 .\doorward.exe
+.\doorward.exe -host 127.0.0.1    # loopback only
 ```
 
 ```bash
@@ -79,7 +80,10 @@ go test -tags=e2e -count=1 -v ./...
 ```
 
 - `go test -count=1 ./...` never runs e2e: nested module plus `e2e` build tag.
-- `smoke.ps1` runs 11 read-only checks; start an instance and both backends first.
+- `smoke.ps1` runs 11 read-only checks against a running instance; no proxy
+  backends or particular `services.json` are required.
+- e2e starts each temporary binary with `-host 127.0.0.1`, so the suite is
+  loopback-only and its binaries never request Windows Firewall access.
 - Go 1.26+ is required; PowerShell scripts need 7+ (`pwsh`). If `go` is not on
   `PATH`, see the Windows install note in `README.md`.
 
@@ -96,8 +100,9 @@ go test -tags=e2e -count=1 -v ./...
 - `/electricity` → `404`; wrong method → `405`.
 - Missing, malformed, `null` or invalid `services.json` starts with an empty
   list; `[]` is valid. There is no built-in fallback.
-- Config is only `PORT` plus the exe-relative `services.json` path; proxy
-  targets live in the service list.
+- Config is only `PORT` (environment) plus the exe-relative `services.json` path;
+  the optional `-host` flag (CLI only) narrows the bind address. Proxy targets
+  live in the service list.
 - Save order: validate, write a temp file, rename over `services.json`, then swap
   the mux and list. Manual edits load only at startup.
 
@@ -116,10 +121,15 @@ go test -tags=e2e -count=1 -v ./...
   as `font/woff2`. Rebuild and restart after asset changes; there is no live
   reload.
 - Keep tiles as `<a class="btn">`: e2e counts `a.btn` and expects one per service.
-- An empty list renders `#empty-state` above the add tile; `#service-filter`,
-  `#filter-status` and `#filter-empty` render only when services exist. The
-  filter matches tile names live, `/` focuses it, Escape clears or blurs, and no
-  matches show `#filter-empty`.
+- Mutation controls are gated by `#edit-toggle` and `body.is-editing`: the
+  dashboard opens view-only, `#add-service` starts with `hidden`, and
+  `.tile-actions` appear only in edit mode. Do not reveal them via hover, focus
+  or touch CSS; add/edit/remove saves reload into view-only.
+- An empty list renders `#empty-state` above the add tile, and the add tile
+  stays hidden until **Edit**; `#service-filter`, `#filter-status` and
+  `#filter-empty` render only when services exist. The filter matches tile names
+  live, `/` focuses it, Escape clears or blurs, and no matches show
+  `#filter-empty`.
 - Remove confirms in `dialog#confirm-dialog` (Cancel / Remove) with errors in
   `#confirm-status`; do not reintroduce `confirm()` or `alert()`.
 - The editor body (`.editor-body`) scrolls independently while `.editor-footer`
@@ -176,7 +186,7 @@ pm2 save
 - [ ] `go vet ./...` passes.
 - [ ] `go test -count=1 ./...` passes.
 - [ ] `go build -o doorward.exe .` (or `-o doorward`) succeeds.
-- [ ] `smoke.ps1` passes 11/11 against a spare instance with both backends.
+- [ ] `smoke.ps1` passes 11/11 against a spare instance; no backends required.
 - [ ] `e2e.ps1 -NoInstall` (or the tagged e2e command) passes.
 - [ ] `README.md` updated when routes, config, commands, defaults, or layout change.
 

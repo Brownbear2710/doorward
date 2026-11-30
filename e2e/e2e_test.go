@@ -3,12 +3,15 @@
 package e2e
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +47,21 @@ func TestDashboardShowsTiles(t *testing.T) {
 		t.Fatalf("#service-filter on a seeded dashboard: %v", err)
 	}
 
+	// The dashboard opens view-only: no add tile and no tile actions on screen.
+	toggle := page.Locator("#edit-toggle")
+	if err := expect.Locator(toggle).ToBeVisible(); err != nil {
+		t.Fatalf("#edit-toggle on a seeded dashboard: %v", err)
+	}
+	if err := expect.Locator(toggle).ToHaveText("Edit"); err != nil {
+		t.Fatalf("#edit-toggle label: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#add-service")).ToBeHidden(); err != nil {
+		t.Fatalf("#add-service in view mode: %v", err)
+	}
+	if err := expect.Locator(page.Locator(".tile-actions:visible")).ToHaveCount(0); err != nil {
+		t.Fatalf("visible tile actions in view mode: %v", err)
+	}
+
 	for i, want := range []struct{ href, name string }{
 		{"http://10.28.95.1", "Router Admin"},
 		{"/filebrowser", "File Browser"},
@@ -68,6 +86,130 @@ func TestDashboardShowsTiles(t *testing.T) {
 		if err := expect.Locator(tile).ToHaveAttribute("data-redirect", want.redirect); err != nil {
 			t.Fatalf("%s data-redirect: %v", want.name, err)
 		}
+	}
+}
+
+// TestEditModeGatesEditing proves the dashboard starts view-only: the add tile
+// and tile actions appear only while the global Edit toggle is on, including at
+// a phone width where the old always-visible touch rule used to apply.
+func TestEditModeGatesEditing(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorward(t, fb, ascii)
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	toggle := page.Locator("#edit-toggle")
+	add := page.Locator("#add-service")
+	actions := page.Locator(".tile-actions:visible")
+
+	if err := expect.Locator(toggle).ToBeVisible(); err != nil {
+		t.Fatalf("#edit-toggle: %v", err)
+	}
+	if err := expect.Locator(toggle).ToHaveText("Edit"); err != nil {
+		t.Fatalf("#edit-toggle label: %v", err)
+	}
+	if err := expect.Locator(toggle).ToHaveAttribute("aria-pressed", "false"); err != nil {
+		t.Fatalf("#edit-toggle aria-pressed in view mode: %v", err)
+	}
+	if err := expect.Locator(add).ToBeHidden(); err != nil {
+		t.Fatalf("#add-service in view mode: %v", err)
+	}
+	if err := expect.Locator(actions).ToHaveCount(0); err != nil {
+		t.Fatalf("visible tile actions in view mode: %v", err)
+	}
+
+	// Hovering a tile must not reveal the controls; the old hover/focus reveal
+	// is gone, so the computed visibility stays hidden.
+	if err := page.Locator(`.tile[data-name="Router Admin"]`).Hover(); err != nil {
+		t.Fatalf("hover a tile in view mode: %v", err)
+	}
+	visibility, err := page.Evaluate(`() => getComputedStyle(document.querySelector(".tile-actions")).visibility`)
+	if err != nil {
+		t.Fatalf("read .tile-actions visibility after hover: %v", err)
+	}
+	if visibility != "hidden" {
+		t.Fatalf(".tile-actions visibility after hover = %v, want hidden", visibility)
+	}
+	if err := expect.Locator(actions).ToHaveCount(0); err != nil {
+		t.Fatalf("visible tile actions after hovering in view mode: %v", err)
+	}
+
+	if err := toggle.Click(); err != nil {
+		t.Fatalf("click Edit: %v", err)
+	}
+	if err := expect.Locator(toggle).ToHaveText("Done"); err != nil {
+		t.Fatalf("#edit-toggle label in edit mode: %v", err)
+	}
+	if err := expect.Locator(toggle).ToHaveAttribute("aria-pressed", "true"); err != nil {
+		t.Fatalf("#edit-toggle aria-pressed in edit mode: %v", err)
+	}
+	if err := expect.Locator(add).ToBeVisible(); err != nil {
+		t.Fatalf("#add-service in edit mode: %v", err)
+	}
+	if err := expect.Locator(actions).ToHaveCount(3); err != nil {
+		t.Fatalf("visible tile actions in edit mode: %v", err)
+	}
+
+	// Opening and cancelling the remove dialog must leave edit mode active.
+	if err := page.Locator(`.tile[data-name="Router Admin"] button[data-action="remove"]`).Click(); err != nil {
+		t.Fatalf("click remove in edit mode: %v", err)
+	}
+	confirm := page.Locator("#confirm-dialog")
+	if err := expect.Locator(confirm).ToBeVisible(); err != nil {
+		t.Fatalf("#confirm-dialog: %v", err)
+	}
+	if err := page.Locator("#confirm-cancel").Click(); err != nil {
+		t.Fatalf("cancel the remove dialog: %v", err)
+	}
+	if err := expect.Locator(confirm).ToBeHidden(); err != nil {
+		t.Fatalf("#confirm-dialog after cancel: %v", err)
+	}
+	if err := expect.Locator(toggle).ToHaveAttribute("aria-pressed", "true"); err != nil {
+		t.Fatalf("#edit-toggle after cancelling remove: %v", err)
+	}
+	if err := expect.Locator(actions).ToHaveCount(3); err != nil {
+		t.Fatalf("visible tile actions after cancelling remove: %v", err)
+	}
+
+	if err := toggle.Click(); err != nil {
+		t.Fatalf("click Done: %v", err)
+	}
+	if err := expect.Locator(add).ToBeHidden(); err != nil {
+		t.Fatalf("#add-service after Done: %v", err)
+	}
+	if err := expect.Locator(actions).ToHaveCount(0); err != nil {
+		t.Fatalf("visible tile actions after Done: %v", err)
+	}
+
+	// A phone-sized viewport must not resurrect the removed touch rule; only
+	// edit mode controls the controls.
+	if err := page.SetViewportSize(390, 600); err != nil {
+		t.Fatalf("set a 390x600 viewport: %v", err)
+	}
+	if err := expect.Locator(actions).ToHaveCount(0); err != nil {
+		t.Fatalf("visible tile actions at 390x600 in view mode: %v", err)
+	}
+	if err := toggle.Click(); err != nil {
+		t.Fatalf("click Edit at 390x600: %v", err)
+	}
+	if err := expect.Locator(actions).ToHaveCount(3); err != nil {
+		t.Fatalf("visible tile actions at 390x600 in edit mode: %v", err)
+	}
+	if err := expect.Locator(add).ToBeVisible(); err != nil {
+		t.Fatalf("#add-service at 390x600 in edit mode: %v", err)
+	}
+	if err := toggle.Click(); err != nil {
+		t.Fatalf("click Done at 390x600: %v", err)
+	}
+	if err := expect.Locator(add).ToBeHidden(); err != nil {
+		t.Fatalf("#add-service after Done at 390x600: %v", err)
+	}
+	if err := expect.Locator(actions).ToHaveCount(0); err != nil {
+		t.Fatalf("visible tile actions after Done at 390x600: %v", err)
 	}
 }
 
@@ -204,11 +346,26 @@ func TestEmptyDashboardIntro(t *testing.T) {
 	if err := expect.Locator(page.Locator("#service-filter")).ToHaveCount(0); err != nil {
 		t.Fatalf("#service-filter on an empty dashboard: %v", err)
 	}
-	if err := expect.Locator(page.Locator("#add-service")).ToBeVisible(); err != nil {
-		t.Fatalf("#add-service: %v", err)
+	toggle := page.Locator("#edit-toggle")
+	add := page.Locator("#add-service")
+	if err := expect.Locator(toggle).ToBeVisible(); err != nil {
+		t.Fatalf("#edit-toggle on an empty dashboard: %v", err)
+	}
+	if err := expect.Locator(page.Locator(".empty-state-text")).ToContainText("Edit"); err != nil {
+		t.Fatalf("empty-state copy: %v", err)
+	}
+	if err := expect.Locator(add).ToBeHidden(); err != nil {
+		t.Fatalf("#add-service in view mode: %v", err)
 	}
 
-	if err := page.Locator("#add-service").Click(); err != nil {
+	if err := toggle.Click(); err != nil {
+		t.Fatalf("click Edit on an empty dashboard: %v", err)
+	}
+	if err := expect.Locator(add).ToBeVisible(); err != nil {
+		t.Fatalf("#add-service in edit mode: %v", err)
+	}
+
+	if err := add.Click(); err != nil {
 		t.Fatalf("click add service: %v", err)
 	}
 	editor := page.Locator("#service-editor")
@@ -221,6 +378,13 @@ func TestEmptyDashboardIntro(t *testing.T) {
 	}
 	if err := expect.Locator(editor).ToBeHidden(); err != nil {
 		t.Fatalf("#service-editor after cancel: %v", err)
+	}
+
+	if err := toggle.Click(); err != nil {
+		t.Fatalf("click Done on an empty dashboard: %v", err)
+	}
+	if err := expect.Locator(add).ToBeHidden(); err != nil {
+		t.Fatalf("#add-service after Done: %v", err)
 	}
 }
 
@@ -288,6 +452,9 @@ func TestFilterTilesAndSlashShortcut(t *testing.T) {
 
 	// A "/" typed inside an editor field belongs to the field: the shortcut must
 	// not steal focus or swallow the character.
+	if err := page.Locator("#edit-toggle").Click(); err != nil {
+		t.Fatalf("click Edit before add service: %v", err)
+	}
 	if err := page.Locator("#add-service").Click(); err != nil {
 		t.Fatalf("open add service: %v", err)
 	}
@@ -313,6 +480,322 @@ func TestFilterTilesAndSlashShortcut(t *testing.T) {
 	}
 }
 
+// TestReorderingTilesPersists covers the pointer path: dragging the last tile's
+// handle before the first tile rebuilds the list in DOM order and saves it
+// without leaving Edit mode, so a second drag can follow in the same session.
+func TestReorderingTilesPersists(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorward(t, fb, ascii)
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	handles := page.Locator(".tile-handle:visible")
+	if err := expect.Locator(handles).ToHaveCount(0); err != nil {
+		t.Fatalf("visible handles in view mode: %v", err)
+	}
+
+	if err := page.Locator("#edit-toggle").Click(); err != nil {
+		t.Fatalf("click Edit before dragging: %v", err)
+	}
+	if err := expect.Locator(handles).ToHaveCount(3); err != nil {
+		t.Fatalf("visible handles in edit mode: %v", err)
+	}
+
+	source, err := page.Locator(`.tile[data-name="ASCII Studio"] .tile-handle`).BoundingBox()
+	if err != nil {
+		t.Fatalf("ASCII Studio handle bounding box: %v", err)
+	}
+	if source == nil {
+		t.Fatal("ASCII Studio handle has no bounding box")
+	}
+	sourceTile, err := page.Locator(`.tile[data-name="ASCII Studio"]`).BoundingBox()
+	if err != nil {
+		t.Fatalf("ASCII Studio tile bounding box: %v", err)
+	}
+	if sourceTile == nil {
+		t.Fatal("ASCII Studio tile has no bounding box")
+	}
+	target, err := page.Locator(`.tile[data-name="Router Admin"]`).BoundingBox()
+	if err != nil {
+		t.Fatalf("Router Admin tile bounding box: %v", err)
+	}
+	if target == nil {
+		t.Fatal("Router Admin tile has no bounding box")
+	}
+
+	mouse := page.Mouse()
+	startX := source.X + source.Width/2
+	startY := source.Y + source.Height/2
+	endX := target.X + target.Width*0.25
+	endY := target.Y + target.Height*0.25
+	if err := mouse.Move(startX, startY); err != nil {
+		t.Fatalf("move the mouse to the ASCII handle: %v", err)
+	}
+	if err := mouse.Down(); err != nil {
+		t.Fatalf("press the pointer on the ASCII handle: %v", err)
+	}
+	const steps = 12
+	for i := 1; i <= steps; i++ {
+		fraction := float64(i) / steps
+		if err := mouse.Move(
+			startX+(endX-startX)*fraction,
+			startY+(endY-startY)*fraction,
+		); err != nil {
+			t.Fatalf("drag step %d: %v", i, err)
+		}
+	}
+
+	// The ghost follows the pointer, offset by where inside the tile the grab
+	// started. It lives outside the grid and is not a real tile.
+	ghost := page.Locator(".tile-ghost")
+	if err := expect.Locator(ghost).ToHaveCount(1); err != nil {
+		t.Fatalf(".tile-ghost while dragging: %v", err)
+	}
+	if err := expect.Locator(ghost).ToBeVisible(); err != nil {
+		t.Fatalf(".tile-ghost visibility while dragging: %v", err)
+	}
+	ghostBox, err := ghost.BoundingBox()
+	if err != nil {
+		t.Fatalf(".tile-ghost bounding box: %v", err)
+	}
+	if ghostBox == nil {
+		t.Fatal(".tile-ghost has no bounding box while dragging")
+	}
+	grabX := startX - sourceTile.X
+	grabY := startY - sourceTile.Y
+	if math.Abs(ghostBox.X-(endX-grabX)) > 2 {
+		t.Fatalf(".tile-ghost x = %g, want %g within 2px", ghostBox.X, endX-grabX)
+	}
+	if math.Abs(ghostBox.Y-(endY-grabY)) > 2 {
+		t.Fatalf(".tile-ghost y = %g, want %g within 2px", ghostBox.Y, endY-grabY)
+	}
+
+	if err := mouse.Up(); err != nil {
+		t.Fatalf("release the pointer over Router Admin: %v", err)
+	}
+	if err := expect.Locator(ghost).ToHaveCount(0); err != nil {
+		t.Fatalf(".tile-ghost after releasing the pointer: %v", err)
+	}
+
+	waitForOrderSaved(t, page)
+
+	expectTiles := page.Locator("#service-grid .tile")
+	if err := expect.Locator(expectTiles).ToHaveCount(3); err != nil {
+		t.Fatalf("tile count after drag: %v", err)
+	}
+	got := dashboardTileNames(t, page)
+	want := []string{"ASCII Studio", "Router Admin", "File Browser"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("dashboard tile order after drag = %v, want %v", got, want)
+	}
+	if got, want := persistedServiceNames(t), want; !slices.Equal(got, want) {
+		t.Fatalf("services.json order after drag = %v, want %v", got, want)
+	}
+	assertEditModeRetained(t, expect, page)
+
+	// A saved order leaves Edit mode on, so a second drag in the same session
+	// must work without clicking Edit again.
+	source, err = page.Locator(`.tile[data-name="File Browser"] .tile-handle`).BoundingBox()
+	if err != nil {
+		t.Fatalf("File Browser handle bounding box: %v", err)
+	}
+	if source == nil {
+		t.Fatal("File Browser handle has no bounding box")
+	}
+	target, err = page.Locator(`.tile[data-name="Router Admin"]`).BoundingBox()
+	if err != nil {
+		t.Fatalf("Router Admin tile bounding box after the first drag: %v", err)
+	}
+	if target == nil {
+		t.Fatal("Router Admin tile has no bounding box after the first drag")
+	}
+
+	startX = source.X + source.Width/2
+	startY = source.Y + source.Height/2
+	endX = target.X + target.Width*0.25
+	endY = target.Y + target.Height*0.5
+	if err := mouse.Move(startX, startY); err != nil {
+		t.Fatalf("move the mouse to the File Browser handle: %v", err)
+	}
+	if err := mouse.Down(); err != nil {
+		t.Fatalf("press the pointer on the File Browser handle: %v", err)
+	}
+	for i := 1; i <= steps; i++ {
+		fraction := float64(i) / steps
+		if err := mouse.Move(
+			startX+(endX-startX)*fraction,
+			startY+(endY-startY)*fraction,
+		); err != nil {
+			t.Fatalf("second drag step %d: %v", i, err)
+		}
+	}
+	if err := mouse.Up(); err != nil {
+		t.Fatalf("release the pointer over Router Admin: %v", err)
+	}
+
+	waitForOrderSaved(t, page)
+
+	got = dashboardTileNames(t, page)
+	want = []string{"ASCII Studio", "File Browser", "Router Admin"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("dashboard tile order after the second drag = %v, want %v", got, want)
+	}
+	if got, want := persistedServiceNames(t), want; !slices.Equal(got, want) {
+		t.Fatalf("services.json order after the second drag = %v, want %v", got, want)
+	}
+	assertEditModeRetained(t, expect, page)
+}
+
+// TestReorderingTileLaterPersists covers the after-the-target insertion path:
+// dragging the first tile onto the second tile's right half must move it later,
+// not append it at the end or leave it in place.
+func TestReorderingTileLaterPersists(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorward(t, fb, ascii)
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+	if err := page.Locator("#edit-toggle").Click(); err != nil {
+		t.Fatalf("click Edit before dragging: %v", err)
+	}
+	handles := page.Locator(".tile-handle:visible")
+	if err := expect.Locator(handles).ToHaveCount(3); err != nil {
+		t.Fatalf("visible handles in edit mode: %v", err)
+	}
+
+	source, err := page.Locator(`.tile[data-name="Router Admin"] .tile-handle`).BoundingBox()
+	if err != nil {
+		t.Fatalf("Router Admin handle bounding box: %v", err)
+	}
+	if source == nil {
+		t.Fatal("Router Admin handle has no bounding box")
+	}
+	target, err := page.Locator(`.tile[data-name="File Browser"]`).BoundingBox()
+	if err != nil {
+		t.Fatalf("File Browser tile bounding box: %v", err)
+	}
+	if target == nil {
+		t.Fatal("File Browser tile has no bounding box")
+	}
+
+	mouse := page.Mouse()
+	startX := source.X + source.Width/2
+	startY := source.Y + source.Height/2
+	endX := target.X + target.Width*0.75
+	endY := target.Y + target.Height*0.5
+	if err := mouse.Move(startX, startY); err != nil {
+		t.Fatalf("move the mouse to the Router Admin handle: %v", err)
+	}
+	if err := mouse.Down(); err != nil {
+		t.Fatalf("press the pointer on the Router Admin handle: %v", err)
+	}
+	const steps = 12
+	for i := 1; i <= steps; i++ {
+		fraction := float64(i) / steps
+		if err := mouse.Move(
+			startX+(endX-startX)*fraction,
+			startY+(endY-startY)*fraction,
+		); err != nil {
+			t.Fatalf("drag step %d: %v", i, err)
+		}
+	}
+	if err := mouse.Up(); err != nil {
+		t.Fatalf("release the pointer over File Browser: %v", err)
+	}
+
+	waitForOrderSaved(t, page)
+
+	expectTiles := page.Locator("#service-grid .tile")
+	if err := expect.Locator(expectTiles).ToHaveCount(3); err != nil {
+		t.Fatalf("tile count after drag: %v", err)
+	}
+	got := dashboardTileNames(t, page)
+	want := []string{"File Browser", "Router Admin", "ASCII Studio"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("dashboard tile order after drag = %v, want %v", got, want)
+	}
+	if got, want := persistedServiceNames(t), want; !slices.Equal(got, want) {
+		t.Fatalf("services.json order after drag = %v, want %v", got, want)
+	}
+	assertEditModeRetained(t, expect, page)
+}
+
+// TestKeyboardReorderingPersists covers the arrow-key path: moving a focused
+// handle earlier is saved on keyup without leaving Edit mode.
+func TestKeyboardReorderingPersists(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorward(t, fb, ascii)
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+	if err := page.Locator("#edit-toggle").Click(); err != nil {
+		t.Fatalf("click Edit before keyboard reordering: %v", err)
+	}
+	// The handle is visibility:hidden until the edit-mode style applies; focus
+	// too early would be ignored and the arrow key would hit #edit-toggle.
+	handles := page.Locator(".tile-handle:visible")
+	if err := expect.Locator(handles).ToHaveCount(3); err != nil {
+		t.Fatalf("visible handles in edit mode: %v", err)
+	}
+
+	handle := page.Locator(`.tile[data-name="ASCII Studio"] .tile-handle`)
+	if err := handle.Focus(); err != nil {
+		t.Fatalf("focus the ASCII Studio handle: %v", err)
+	}
+
+	if err := page.Keyboard().Press("ArrowUp"); err != nil {
+		t.Fatalf("press ArrowUp on the ASCII Studio handle: %v", err)
+	}
+
+	waitForOrderSaved(t, page)
+
+	expectTiles := page.Locator("#service-grid .tile")
+	if err := expect.Locator(expectTiles).ToHaveCount(3); err != nil {
+		t.Fatalf("tile count after ArrowUp: %v", err)
+	}
+	got := dashboardTileNames(t, page)
+	want := []string{"Router Admin", "ASCII Studio", "File Browser"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("dashboard tile order after ArrowUp = %v, want %v", got, want)
+	}
+	if got, want := persistedServiceNames(t), want; !slices.Equal(got, want) {
+		t.Fatalf("services.json order after ArrowUp = %v, want %v", got, want)
+	}
+	assertEditModeRetained(t, expect, page)
+}
+
+// waitForOrderSaved waits for the reorder PUT to finish. Unlike the old reload
+// marker, the save completes in place, so the status line is the only signal.
+func waitForOrderSaved(t *testing.T, page playwright.Page) {
+	t.Helper()
+	waitFor(t, "the reorder save status", func() bool {
+		text, err := page.Locator("#reorder-status").TextContent()
+		return err == nil && strings.TrimSpace(text) == "Order saved."
+	})
+}
+
+// assertEditModeRetained proves a saved order leaves the dashboard in Edit
+// mode: the toggle still offers Done and all three handles stay interactive.
+func assertEditModeRetained(t *testing.T, expect playwright.PlaywrightAssertions, page playwright.Page) {
+	t.Helper()
+	if err := expect.Locator(page.Locator("#edit-toggle")).ToHaveText("Done"); err != nil {
+		t.Fatalf("#edit-toggle after saving the order: %v", err)
+	}
+	if err := expect.Locator(page.Locator(".tile-handle:visible")).ToHaveCount(3); err != nil {
+		t.Fatalf("visible handles after saving the order: %v", err)
+	}
+}
+
 // TestEditingASCIIKeepsRedirect proves the editor round trip keeps a service's
 // redirect flag: saving ASCII Studio unchanged still yields a bare /ascii 301.
 func TestEditingASCIIKeepsRedirect(t *testing.T) {
@@ -326,6 +809,9 @@ func TestEditingASCIIKeepsRedirect(t *testing.T) {
 	}
 
 	tile := page.Locator(`.tile[data-name="ASCII Studio"]`)
+	if err := page.Locator("#edit-toggle").Click(); err != nil {
+		t.Fatalf("click Edit before editing ASCII: %v", err)
+	}
 	if err := tile.Hover(); err != nil {
 		t.Fatalf("hover ASCII tile: %v", err)
 	}
@@ -624,6 +1110,9 @@ func TestDashboardAddsAndRemovesService(t *testing.T) {
 		t.Fatalf("initial tile count: %v", err)
 	}
 
+	if err := page.Locator("#edit-toggle").Click(); err != nil {
+		t.Fatalf("click Edit before add service: %v", err)
+	}
 	if err := page.Locator("#add-service").Click(); err != nil {
 		t.Fatalf("click add service: %v", err)
 	}
@@ -729,6 +1218,11 @@ func TestDashboardAddsAndRemovesService(t *testing.T) {
 		}
 	}
 
+	// The reload after the add landed view-only, so reveal the tile controls.
+	if err := page.Locator("#edit-toggle").Click(); err != nil {
+		t.Fatalf("click Edit after the post-add reload: %v", err)
+	}
+
 	openRemove()
 	if err := expect.Locator(page.Locator("#confirm-message")).ToContainText("E2E Service"); err != nil {
 		t.Fatalf("#confirm-message: %v", err)
@@ -781,6 +1275,9 @@ func TestEditorActionsStayVisibleOnMobile(t *testing.T) {
 		t.Fatalf("goto /: %v", err)
 	}
 
+	if err := page.Locator("#edit-toggle").Click(); err != nil {
+		t.Fatalf("click Edit before add service: %v", err)
+	}
 	if err := page.Locator("#add-service").Click(); err != nil {
 		t.Fatalf("open add service: %v", err)
 	}
@@ -932,6 +1429,50 @@ func intValue(value interface{}) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// dashboardTileNames reads the rendered tile order, which is the order the
+// reorder handler would PUT back to the server.
+func dashboardTileNames(t *testing.T, page playwright.Page) []string {
+	t.Helper()
+
+	value, err := page.Evaluate(`() => Array.from(document.querySelectorAll("#service-grid .tile")).map(function (tile) { return tile.dataset.name; })`)
+	if err != nil {
+		t.Fatalf("read the dashboard tile order: %v", err)
+	}
+	items, ok := value.([]interface{})
+	if !ok {
+		t.Fatalf("dashboard tile order = %T, want an array", value)
+	}
+	names := make([]string, 0, len(items))
+	for i, item := range items {
+		name, ok := item.(string)
+		if !ok {
+			t.Fatalf("dashboard tile %d name = %T, want a string", i, item)
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// persistedServiceNames reads the order the server saved to services.json.
+func persistedServiceNames(t *testing.T) []string {
+	t.Helper()
+
+	path := servicesFile(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var services []seedService
+	if err := json.Unmarshal(data, &services); err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	names := make([]string, 0, len(services))
+	for _, service := range services {
+		names = append(names, service.Name)
+	}
+	return names
 }
 
 // servicesFile is the persisted list shared by every test process: the binary

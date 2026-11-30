@@ -70,7 +70,10 @@
 </head>
 <body>
 
-    <h1>🏠 Home Network Dashboard</h1>
+    <header class="dashboard-header">
+        <h1>🏠 Home Network Dashboard</h1>
+        <button type="button" class="edit-toggle" id="edit-toggle" aria-pressed="false">Edit</button>
+    </header>
 
     {{if not .Services}}
     <section class="empty-state" id="empty-state" aria-labelledby="empty-title">
@@ -82,7 +85,7 @@
             <path d="M22 38l6-8 5 5 4-6 5 9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.7"/>
         </svg>
         <h2 id="empty-title">No services yet</h2>
-        <p class="empty-state-text">Add your first service with the <strong>Add service</strong> tile below to start building your dashboard.</p>
+        <p class="empty-state-text">Choose <strong>Edit</strong> to show the <strong>Add service</strong> tile and create the first entry.</p>
     </section>
     {{end}}
 
@@ -94,12 +97,24 @@
         </div>
         <p class="filter-status" id="filter-status" role="status" aria-live="polite"></p>
         <p class="filter-empty" id="filter-empty" hidden></p>
+        <p class="visually-hidden" id="reorder-hint">Drag a tile handle to reorder, or focus a handle and use the arrow keys.</p>
+        <p class="reorder-status" id="reorder-status" role="status" aria-live="polite"></p>
     </div>
     {{end}}
 
     <div class="grid" id="service-grid">
         {{range .Services}}
             <div class="tile" data-name="{{.Name}}" data-link="{{.URL}}" data-icon-class="{{.Icon}}" data-proxy="{{.Proxy}}" data-target="{{.Target}}" data-redirect="{{.Redirect}}">
+                <button type="button" class="tile-handle" data-action="reorder" aria-label="Reorder {{.Name}}" aria-describedby="reorder-hint" title="Drag to reorder, or use the arrow keys">
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                        <circle cx="5.5" cy="4.5" r="1.4" fill="currentColor"/>
+                        <circle cx="10.5" cy="4.5" r="1.4" fill="currentColor"/>
+                        <circle cx="5.5" cy="8" r="1.4" fill="currentColor"/>
+                        <circle cx="10.5" cy="8" r="1.4" fill="currentColor"/>
+                        <circle cx="5.5" cy="11.5" r="1.4" fill="currentColor"/>
+                        <circle cx="10.5" cy="11.5" r="1.4" fill="currentColor"/>
+                    </svg>
+                </button>
                 <a href="{{.URL}}" target="_self" class="btn">
                     <i class="{{.Icon}} icon"></i>
                     <span class="name">{{.Name}}</span>
@@ -118,7 +133,7 @@
                 </div>
             </div>
         {{end}}
-        <button type="button" class="add-tile" id="add-service" aria-haspopup="dialog">
+        <button type="button" class="add-tile" id="add-service" aria-haspopup="dialog" hidden>
             <span class="add-tile-plus" aria-hidden="true">+</span>
             <span class="add-tile-label">Add service</span>
         </button>

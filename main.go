@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -33,6 +34,7 @@ func main() {
 func run(args []string) error {
 	flagSet := flag.NewFlagSet("doorward", flag.ContinueOnError)
 	printVersion := flagSet.Bool("version", false, "print version and exit")
+	host := flagSet.String("host", "", "host or interface to bind (default all interfaces)")
 	if err := flagSet.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -50,8 +52,9 @@ func run(args []string) error {
 		return err
 	}
 
+	addr := net.JoinHostPort(*host, cfg.Port)
 	srv := &http.Server{
-		Addr:    ":" + cfg.Port,
+		Addr:    addr,
 		Handler: server.WithLogging(handler),
 		// Only a header deadline: File Browser streams large uploads and
 		// downloads through this server, and Vite HMR keeps WebSocket
@@ -60,9 +63,14 @@ func run(args []string) error {
 		IdleTimeout:       120 * time.Second,
 	}
 
+	displayHost := *host
+	if displayHost == "" {
+		displayHost = "localhost"
+	}
+
 	serverErr := make(chan error, 1)
 	go func() {
-		log.Printf("doorward listening on http://localhost:%s", cfg.Port)
+		log.Printf("doorward listening on http://%s", net.JoinHostPort(displayHost, cfg.Port))
 		serverErr <- srv.ListenAndServe()
 	}()
 

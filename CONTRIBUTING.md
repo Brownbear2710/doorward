@@ -212,7 +212,7 @@ with a behaviour change in the same commit.
 - [ ] `go build -o doorward.exe .` (Windows) or `go build -o doorward .`
       (macOS/Linux) succeeds.
 - [ ] `pwsh -NoProfile -File .\scripts\smoke.ps1 -Base http://127.0.0.1:8080`
-      passes 11/11 against a spare instance with both backends running.
+      passes 11/11 against a spare instance; no backends required.
 - [ ] `pwsh -NoProfile -File .\scripts\e2e.ps1` or `bash scripts/e2e.sh` passes.
 - [ ] `README.md` is updated in the same pull request when routes, environment
       variables, commands, defaults or the layout change.

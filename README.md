@@ -17,9 +17,9 @@ neither backend needs a rebuild.
   proxy, including the `101 Switching Protocols` upgrade.
 - **Stdlib only** — no runtime dependencies; the dashboard template, CSS and
   JS are embedded in the executable.
-- **Runtime-editable services** — add, edit and remove tiles from the dashboard
-  itself, persisted to `services.json` next to the executable. A tile can also
-  claim a proxy prefix that starts working without a restart.
+- **Runtime-editable services** — add, edit, remove and reorder tiles from the
+  dashboard itself, persisted to `services.json` next to the executable. A tile
+  can also claim a proxy prefix that starts working without a restart.
 - **Configurable** — `PORT` in the environment controls the listener; proxy
   targets live in `services.json`.
 - **Small and boring** — request logging, graceful shutdown, and a `502` when a
@@ -51,7 +51,8 @@ Browser ──► http://<host>:80 ──► doorward (Go net/http)
       /css/*, /js/*         baseURL /filebrowser    base /ascii/
 ```
 
-doorward listens on `:PORT` (every interface). The two backend columns are
+doorward listens on `:PORT` (every interface) by default; the optional `-host`
+flag narrows that bind address. The two backend columns are
 entries in the deployment's `services.json`; only the dashboard and its assets
 are compiled in. Every proxy route defined by a service rewrites `Host` to its
 backend and leaves the path and query unchanged. A dead backend produces `502
@@ -59,9 +60,10 @@ bad gateway`; it does not stop the process. The Router Admin tile in the
 deployment's list is a plain external link, not a proxy route.
 
 The service list is live state and the only source of tiles and proxy routes:
-the dashboard's add/edit/remove controls call `/api/services`, and a successful
-`PUT` writes `services.json` and swaps in a rebuilt mux, so the tiles and
-routes change on the next request.
+the dashboard's add/edit/remove/reorder controls call `/api/services`, and a
+successful `PUT` writes `services.json` and swaps in a rebuilt mux, so the tiles
+and routes change on the next request. Reordering changes the array order of
+`services.json`, which is the tile order.
 
 | Route                        | Methods   | Behaviour                                                                                    |
 | ---------------------------- | --------- | -------------------------------------------------------------------------------------------- |
@@ -136,11 +138,12 @@ PORT=8080 ./doorward
 ```
 
 Open <http://localhost:8080/>. On a fresh install the dashboard shows the
-**No services yet** empty state because there is no `services.json`; use the
-**Add service** tile to create the first entry, or create the file before
-starting the server. The `/filebrowser` and `/ascii/` proxies work once those
-entries exist and FileBrowser and Vite listen on their targets (2711 and 2710 in
-the example). Press `Ctrl+C` to stop it cleanly.
+**No services yet** empty state because there is no `services.json`; choose
+**Edit** in the header to reveal the **Add service** tile and create the first
+entry, or create the file before starting the server. The `/filebrowser` and
+`/ascii/` proxies work once those entries exist and FileBrowser and Vite listen
+on their targets (2711 and 2710 in the example). Press `Ctrl+C` to stop it
+cleanly.
 
 On Windows, `scripts/run-spare.ps1` wraps the build and the port check. It
 refuses to start if 8080 is already listening and never touches PM2 or port 80:
@@ -178,9 +181,15 @@ access, see [Security](#security).
 proxy prefixes and targets live in `services.json` and can be replaced without a
 restart.
 
-| Variable | Default | Meaning                                                                 |
-| -------- | ------- | ----------------------------------------------------------------------- |
-| `PORT`   | `8080`  | TCP port to listen on, all interfaces. `ecosystem.config.js` sets `80`. |
+| Variable | Default | Meaning                                                                                       |
+| -------- | ------- | --------------------------------------------------------------------------------------------- |
+| `PORT`   | `8080`  | TCP port to listen on, all interfaces unless `-host` is set. `ecosystem.config.js` sets `80`. |
+
+The optional `-host` flag restricts the listener to one address; omitting it
+keeps the all-interfaces default. For example, `./doorward -host 127.0.0.1`
+(`.\doorward.exe -host 127.0.0.1` on Windows) binds loopback only. The e2e
+suite starts its temporary binaries that way, so they never request Windows
+Firewall access.
 
 Proxy targets are not environment variables. Each service that proxies carries
 its own `proxy` and `target` pair, validated at startup and on every save; see
@@ -434,8 +443,9 @@ no fixed ports. They cover:
 - dashboard rendering, content type, tile URLs and icons from a seeded
   `services.json`, the embedded `/css/icons.css` link, and the absence of a CDN
   reference;
-- the filter bar, filter status and no-match hooks, and the remove confirmation
-  dialog on a non-empty dashboard;
+- the filter bar, filter status and no-match hooks, the remove confirmation
+  dialog, and the reorder handles, hint and status hooks on a non-empty
+  dashboard;
 - a `redirect: true` service: the bare prefix returning `301` with the query
   preserved, while its subtree forwards the path and rewrites `Host`;
 - a normal service prefix forwarding the path unchanged, including
@@ -457,9 +467,10 @@ no fixed ports. They cover:
 
 ### Runtime smoke test (11 checks)
 
-The smoke test needs PowerShell 7+, a running doorward with a `services.json`
-matching the deployment's three entries, and both backends for the proxy checks.
-Start a spare instance in one terminal:
+The smoke test needs PowerShell 7+ and a running doorward; no proxy backend is
+required. It works with an empty or populated service list, so it does not need
+a `services.json` matching the deployment. Start a spare instance in one
+terminal:
 
 ```powershell
 .\scripts\run-spare.ps1 -Rebuild
@@ -474,14 +485,17 @@ pwsh -NoProfile -File .\scripts\smoke.ps1 -Base http://127.0.0.1:8080
 `smoke.ps1` defaults to `http://localhost`, i.e. port 80. It performs 11
 read-only checks:
 
-- dashboard title and the deployment's three tile URLs;
-- FileBrowser root and `/filebrowser/health` (the health probe only works when
-  the `/filebrowser` prefix is preserved);
-- ASCII root, `/ascii/src/main.tsx`, and `/ascii/@vite/client`;
-- the bare `/ascii` redirect, with and without a query string;
-- `/electricity` returning `404`;
-- `style.css` served as `text/css`;
-- a real WebSocket handshake using the `vite-hmr` subprotocol.
+- `GET /` serves the dashboard shell: title, service grid, local CSS/JS links,
+  and no CDN reference;
+- `GET /api/services` returns a JSON array;
+- `GET /` renders one tile per service with the matching state: the empty state
+  for an empty list, the filter bar for a populated one;
+- the embedded assets: `/css/style.css`, `/css/icons.css` (with `@font-face` and
+  Font Awesome 6 Free), `/css/fa-solid-900.woff2` served as `font/woff2`, and
+  `/js/icons.js` plus `/js/dashboard.js` served as JavaScript;
+- `/css/` returns `404`, so asset directories are never listed;
+- `/electricity` returns `404`;
+- `POST /api/services` returns `405` before any handler can change state.
 
 It prints `PASS`/`FAIL` per check and exits non-zero if any check fails.
 
@@ -560,27 +574,40 @@ doorward/
 
 ## Adding a service
 
-Every service is data, including File Browser and ASCII Studio. On a fresh
-install the dashboard shows a **No services yet** panel above the **Add
-service** tile, so the first entry needs no hand-written JSON. Open the
-dashboard, choose **Add service**, type the name and URL, and pick an icon from
-the searchable Font Awesome picker; the full class is stored automatically. To
-proxy a prefix, fill in **Prefix** and **Target origin** as well. Tick the
-**Redirect** box when the backend only serves the trailing-slash form, as ASCII
-Studio does: the bare prefix then `301`s to `<prefix>/` with the query
-preserved, while `<prefix>/` proxies. Leave it clear, as File Browser does, to
-proxy the bare prefix too. The tile and the route work as soon as the dialog
-closes, because the save goes through `PUT /api/services` and lands in
-`services.json`.
+Every service is data, including File Browser and ASCII Studio. The dashboard
+opens view-only: choose **Edit** in the header to reveal the **Add service**
+tile and the edit/remove controls on every tile, and **Done** to hide them
+again. The toggle is an accident guard, not authentication; the
+`PUT /api/services` API stays open to anyone who can reach the port. On a fresh
+install the **No services yet** panel explains the same, so the first entry
+needs no hand-written JSON. With edit mode on, choose **Add service**, type the
+name and URL, and pick an icon from the searchable Font Awesome picker; the full
+class is stored automatically. To proxy a prefix, fill in **Prefix** and
+**Target origin** as well. Tick the **Redirect** box when the backend only
+serves the trailing-slash form, as ASCII Studio does: the bare prefix then
+`301`s to `<prefix>/` with the query preserved, while `<prefix>/` proxies. Leave
+it clear, as File Browser does, to proxy the bare prefix too. The tile and the
+route work as soon as the dialog closes, because the save goes through
+`PUT /api/services` and lands in `services.json`; the reload returns to
+view-only mode.
 
 Once at least one service exists, a filter box appears above the grid. The
 filter narrows the tiles to matching names on each keystroke; press `/`
 anywhere outside a form field or open dialog to focus it, and press Escape to
 clear the query, or to leave the field when it is already empty. A no-match
-message appears when nothing matches. Use the edit and remove buttons on a tile
-to change it. Remove asks for confirmation in a dialog (Cancel / Remove) and
-only deletes the entry, not the backend; save and remove errors appear inline in
-the dialogs instead of a native `alert()`.
+message appears when nothing matches. While edit mode is on, use the edit and
+remove buttons on a tile to change it, then choose **Done** to return to
+view-only. Remove asks for confirmation in a dialog (Cancel / Remove) and only
+deletes the entry, not the backend; save and remove errors appear inline in the
+dialogs instead of a native `alert()`.
+
+Each tile also has a drag handle in edit mode. Drag a handle to move its tile,
+or focus the handle and press the arrow keys; an active filter is cleared before
+the move. The dragged tile follows the pointer, and a successful save stays in
+Edit mode with an `Order saved.` status, so several tiles can be reordered in one
+session. Reordering saves the whole list through the same `PUT`, so the order is
+the `services.json` array order; a failed save restores the previous order and
+shows an inline status above the grid instead of a native `alert()`.
 
 A code change is only needed for a route the dashboard cannot express: an
 embedded asset or custom handler that is not a per-service reverse proxy, a
@@ -593,11 +620,12 @@ route that must exist before any tile does, or a change to the dashboard itself.
 2. **Give it a tile.** Nothing else is needed for a proxied service: its
    `services.json` entry is both the tile and the route. The tile list is
    entirely data, with no compiled-in defaults.
-3. **Add a smoke check.** Extend `scripts/smoke.ps1` with a GET and, where
-   possible, a probe that only succeeds when the prefix survives (like
-   `/filebrowser/health`).
-4. **Add an e2e check.** Extend the Playwright suite under `e2e/` so a real
+3. **Add an e2e check.** Extend the Playwright suite under `e2e/` so a real
    browser exercises the tile and the destination, using the stub backends.
+4. **Keep the smoke test self-contained.** `scripts/smoke.ps1` covers only
+   built-in routes; a new built-in route can gain a GET there, but per-service
+   proxy coverage belongs in e2e, where stub backends provide deterministic
+   targets.
 
 Proxy targets never need an environment variable: they live in `services.json`
 and are validated by `services.Validate` before they can be registered. `PORT`
@@ -606,8 +634,8 @@ is the only environment setting.
 ## Security
 
 doorward is a local-network convenience, not an internet service. It has no
-authentication, no authorization, no TLS and no rate limiting, and it listens on
-every interface (`:PORT`). Anyone who can reach the port can reach the dashboard
+authentication, no authorization, no TLS and no rate limiting, and by default it
+listens on every interface (`:PORT`). Anyone who can reach the port can reach the dashboard
 and every configured proxy, and can also change the service list and its proxy
 routes through the dashboard or `PUT /api/services`, pointing a prefix at
 another backend or removing a tile. That makes the LAN-only guidance below more
@@ -719,9 +747,9 @@ the active profile.
 
 doorward forwards `Upgrade` and `Connection`; if nginx, Apache, Caddy or a
 tunnel sits in front, that proxy must forward the upgrade headers and must not
-buffer the response. Test `scripts/smoke.ps1` directly against doorward first:
-if the handshake passes there, the outer proxy is the cause. Vite HMR also needs
-its `vite-hmr` subprotocol, which the smoke test offers.
+buffer the response. Bypass the outer proxy with a direct WebSocket client or
+the e2e raw-handshake test: if the handshake passes there, the outer proxy is
+the cause. Vite HMR also needs its `vite-hmr` subprotocol offered by the client.
 
 ## License
 

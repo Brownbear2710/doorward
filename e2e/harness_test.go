@@ -174,7 +174,9 @@ func startDoorwardWithSeed(t *testing.T, seed []seedService) *doorward {
 
 	writeServicesSeed(t, seed)
 
-	cmd := exec.Command(sharedBinary)
+	// Loopback-only avoids Windows Firewall prompts and keeps the suite
+	// hermetic; the tests only need localhost.
+	cmd := exec.Command(sharedBinary, "-host", "127.0.0.1")
 	cmd.Env = append(os.Environ(), "PORT="+strconv.Itoa(port))
 	out := &syncBuffer{}
 	cmd.Stdout = out

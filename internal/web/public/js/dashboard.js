@@ -17,6 +17,7 @@
 
     var apiURL = "/api/services";
     var reservedPrefixes = ["api", "css", "js"];
+    var staleListMessage = "The service list was changed elsewhere. Reload the page and try again.";
 
     function serviceFromTile(tile) {
         return {
@@ -216,9 +217,11 @@
         var saveButton = document.getElementById("service-save");
         var cancelButton = document.getElementById("service-cancel");
         var addButton = document.getElementById("add-service");
+        var editToggle = document.getElementById("edit-toggle");
         var filterInput = document.getElementById("service-filter");
         var filterStatus = document.getElementById("filter-status");
         var filterEmpty = document.getElementById("filter-empty");
+        var reorderStatus = document.getElementById("reorder-status");
         var confirmDialog = document.getElementById("confirm-dialog");
         var confirmTitle = document.getElementById("confirm-title");
         var confirmMessage = document.getElementById("confirm-message");
@@ -230,7 +233,7 @@
         if (!grid || !dialog || !form || !title || !nameInput || !urlInput ||
             !iconInput || !proxyInput || !targetInput || !redirectInput || !preview || !iconChoose ||
             !iconName || !iconPicker || !iconSearch || !iconList || !iconEmpty ||
-            !statusLine || !saveButton || !cancelButton || !addButton ||
+            !statusLine || !saveButton || !cancelButton || !addButton || !editToggle ||
             !confirmDialog || !confirmTitle || !confirmMessage || !confirmStatus ||
             !confirmCancel || !confirmRemove) {
             return;
@@ -244,9 +247,37 @@
         var state = {
             mode: null,       // "add" or "edit"
             editTarget: null, // the API record being edited, for stale checks
+            editing: false,   // the global view-only / edit toggle
             ready: false,     // false while an edit is still loading its values
             busy: false       // a fetch or PUT is in flight
         };
+
+        var reorder = {
+            tile: null,           // tile under an active pointer drag
+            handle: null,         // handle that holds the pointer capture
+            pointerId: null,      // capture id, so foreign pointers are ignored
+            startX: 0,
+            startY: 0,
+            moved: false,         // pointer passed the drag threshold
+            original: [],         // tile order when the drag began, for rollback
+            ghost: null,          // pointer-following copy of the dragged tile
+            grabX: 0,             // pointer offset inside the ghost, in px
+            grabY: 0,
+            saving: false,        // a reorder PUT is in flight
+            keyboardOriginal: [], // order before the keyboard move
+            keyboardMoved: false
+        };
+
+        // View-only is the default: the global toggle is the only thing that
+        // reveals the add tile and the per-tile controls. It is never persisted,
+        // so every save reload lands back in view-only mode.
+        function setEditing(on) {
+            state.editing = Boolean(on);
+            document.body.classList.toggle("is-editing", state.editing);
+            editToggle.setAttribute("aria-pressed", state.editing ? "true" : "false");
+            editToggle.textContent = state.editing ? "Done" : "Edit";
+            addButton.hidden = !state.editing;
+        }
 
         var removal = {
             target: null, // the API record awaiting confirmation
@@ -492,6 +523,337 @@
                 filterEmpty.hidden = true;
             }
         }
+
+        // A filtered grid hides tiles, which would make a drag's insertion
+        // point ambiguous. Clearing also keeps every tile available as a drop
+        // target before the move starts.
+        function clearServiceFilter() {
+            if (!filterInput || !filterInput.value) {
+                return;
+            }
+            filterInput.value = "";
+            applyFilter();
+        }
+
+        function tilesInGrid() {
+            return Array.prototype.slice.call(grid.querySelectorAll(".tile"));
+        }
+
+        function sameTileOrder(a, b) {
+            if (!a || !b || a.length !== b.length) {
+                return false;
+            }
+            for (var i = 0; i < a.length; i++) {
+                if (a[i] !== b[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // The add tile is always last, so re-inserting each snapshot tile in
+        // front of it rebuilds the original order.
+        function restoreTileOrder(originalTiles) {
+            for (var i = 0; i < originalTiles.length; i++) {
+                grid.insertBefore(originalTiles[i], addButton);
+            }
+        }
+
+        function setReorderStatus(text, tone) {
+            if (!reorderStatus) {
+                return;
+            }
+            reorderStatus.textContent = text || "";
+            reorderStatus.dataset.tone = text ? (tone || "error") : "info";
+        }
+
+        // Reordering saves the whole list, like the editor. Fetching the list
+        // first means another tab's change is detected instead of overwritten;
+        // a missing or leftover service fails the save rather than being
+        // silently dropped or appended. Success stays in Edit mode so the next
+        // drag can start immediately.
+        async function persistOrder(originalTiles) {
+            var tiles = tilesInGrid();
+            if (reorder.saving || sameTileOrder(tiles, originalTiles)) {
+                setReorderStatus("");
+                return;
+            }
+
+            reorder.saving = true;
+            setBusy(true);
+            setReorderStatus("Saving order…", "info");
+            try {
+                var services = await loadServices();
+                var remaining = services.slice();
+                var next = [];
+                for (var i = 0; i < tiles.length; i++) {
+                    var identity = serviceFromTile(tiles[i]);
+                    var index = findServiceIndex(remaining, identity);
+                    if (index < 0) {
+                        throw new Error(staleListMessage);
+                    }
+                    next.push(remaining[index]);
+                    remaining.splice(index, 1);
+                }
+                if (remaining.length) {
+                    throw new Error(staleListMessage);
+                }
+                await putServices(next);
+                reorder.saving = false;
+                setBusy(false);
+                setReorderStatus("Order saved.", "info");
+                return;
+            } catch (err) {
+                restoreTileOrder(originalTiles);
+                setBusy(false);
+                reorder.saving = false;
+                setReorderStatus(errorMessage(err), "error");
+            }
+        }
+
+        // The ghost is a pointer-following copy appended outside the grid.
+        // Stripping the data attributes keeps test selectors and
+        // serviceFromTile from ever seeing it as a real tile.
+        function createDragGhost(tile, event) {
+            var rect = tile.getBoundingClientRect();
+            var ghost = tile.cloneNode(true);
+            ghost.classList.add("tile-ghost");
+            ghost.classList.remove("is-dragging");
+            ghost.removeAttribute("data-name");
+            ghost.removeAttribute("data-link");
+            ghost.removeAttribute("data-icon-class");
+            ghost.removeAttribute("data-proxy");
+            ghost.removeAttribute("data-target");
+            ghost.removeAttribute("data-redirect");
+            ghost.setAttribute("aria-hidden", "true");
+            var focusable = ghost.querySelectorAll("a, button");
+            for (var i = 0; i < focusable.length; i++) {
+                focusable[i].setAttribute("tabindex", "-1");
+            }
+            ghost.style.width = rect.width + "px";
+            ghost.style.height = rect.height + "px";
+            ghost.style.left = rect.left + "px";
+            ghost.style.top = rect.top + "px";
+            reorder.grabX = event.clientX - rect.left;
+            reorder.grabY = event.clientY - rect.top;
+            reorder.ghost = ghost;
+            document.body.appendChild(ghost);
+        }
+
+        function moveDragGhost(x, y) {
+            if (!reorder.ghost) {
+                return;
+            }
+            reorder.ghost.style.left = (x - reorder.grabX) + "px";
+            reorder.ghost.style.top = (y - reorder.grabY) + "px";
+        }
+
+        function removeDragGhost() {
+            if (reorder.ghost && reorder.ghost.parentNode) {
+                reorder.ghost.parentNode.removeChild(reorder.ghost);
+            }
+            reorder.ghost = null;
+            reorder.grabX = 0;
+            reorder.grabY = 0;
+        }
+
+        function releasePointerCapture() {
+            if (!reorder.handle || reorder.pointerId === null) {
+                return;
+            }
+            try {
+                reorder.handle.releasePointerCapture(reorder.pointerId);
+            } catch (err) {
+                // The browser drops capture by itself on pointercancel.
+            }
+        }
+
+        function endDrag() {
+            if (reorder.tile) {
+                reorder.tile.classList.remove("is-dragging");
+            }
+            removeDragGhost();
+            document.body.classList.remove("is-reordering");
+            releasePointerCapture();
+            reorder.tile = null;
+            reorder.handle = null;
+            reorder.pointerId = null;
+            reorder.moved = false;
+            reorder.original = [];
+        }
+
+        // Elements under the pointer include the dragged tile itself, so walk
+        // the stack until another tile in this grid is found.
+        function dropTargetAt(x, y) {
+            var stack = document.elementsFromPoint(x, y);
+            for (var i = 0; i < stack.length; i++) {
+                var candidate = stack[i].closest ? stack[i].closest(".tile") : null;
+                if (candidate && candidate !== reorder.tile && grid.contains(candidate)) {
+                    return candidate;
+                }
+            }
+            return null;
+        }
+
+        function moveDragTo(x, y) {
+            var target = dropTargetAt(x, y);
+            if (!target) {
+                return;
+            }
+            var rect = target.getBoundingClientRect();
+            var before = x < rect.left + rect.width / 2;
+            var reference = before ? target : target.nextElementSibling;
+            if (!reference) {
+                reference = addButton;
+            }
+            // The tile is already directly after the target: this is a no-op,
+            // not a request to append it at the end of the grid.
+            if (reference === reorder.tile) {
+                return;
+            }
+            grid.insertBefore(reorder.tile, reference);
+        }
+
+        // Pointer events instead of HTML5 drag: they work with touch and let
+        // the handle own capture for the whole gesture.
+        grid.addEventListener("pointerdown", function (event) {
+            var handle = event.target && event.target.closest
+                ? event.target.closest(".tile-handle")
+                : null;
+            if (!handle || !grid.contains(handle) || !state.editing || state.busy) {
+                return;
+            }
+            if (event.isPrimary === false) {
+                return;
+            }
+            if (event.pointerType === "mouse" && event.button !== 0) {
+                return;
+            }
+            var tile = handle.closest(".tile");
+            if (!tile) {
+                return;
+            }
+
+            // Focus explicitly: preventDefault suppresses the browser's own
+            // pointerdown focus, and the arrow-key path needs the handle.
+            event.preventDefault();
+            handle.focus();
+            clearServiceFilter();
+            setReorderStatus("");
+
+            reorder.tile = tile;
+            reorder.handle = handle;
+            reorder.pointerId = event.pointerId;
+            reorder.startX = event.clientX;
+            reorder.startY = event.clientY;
+            reorder.moved = false;
+            reorder.original = tilesInGrid();
+            createDragGhost(tile, event);
+            tile.classList.add("is-dragging");
+            document.body.classList.add("is-reordering");
+            try {
+                handle.setPointerCapture(event.pointerId);
+            } catch (err) {
+                // Capture can fail if the pointer is already gone; dragging
+                // still works while the pointer stays over the grid.
+            }
+        });
+
+        grid.addEventListener("pointermove", function (event) {
+            if (!reorder.tile || event.pointerId !== reorder.pointerId) {
+                return;
+            }
+            moveDragGhost(event.clientX, event.clientY);
+            if (!reorder.moved) {
+                var dx = event.clientX - reorder.startX;
+                var dy = event.clientY - reorder.startY;
+                if (Math.abs(dx) < 4 && Math.abs(dy) < 4) {
+                    return;
+                }
+                reorder.moved = true;
+            }
+            event.preventDefault();
+            moveDragTo(event.clientX, event.clientY);
+        });
+
+        grid.addEventListener("pointerup", function (event) {
+            if (!reorder.tile || event.pointerId !== reorder.pointerId) {
+                return;
+            }
+            var original = reorder.original;
+            var moved = reorder.moved;
+            endDrag();
+            if (moved) {
+                persistOrder(original);
+            }
+        });
+
+        grid.addEventListener("pointercancel", function (event) {
+            if (!reorder.tile || event.pointerId !== reorder.pointerId) {
+                return;
+            }
+            var original = reorder.original;
+            endDrag();
+            restoreTileOrder(original);
+            setReorderStatus("");
+        });
+
+        grid.addEventListener("keydown", function (event) {
+            var handle = event.target && event.target.closest
+                ? event.target.closest(".tile-handle")
+                : null;
+            if (!handle || !grid.contains(handle) || !state.editing || state.busy) {
+                return;
+            }
+            var delta = 0;
+            if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+                delta = -1;
+            } else if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+                delta = 1;
+            } else {
+                return;
+            }
+            // Prevent scrolling even when the tile is already at a boundary.
+            event.preventDefault();
+            setReorderStatus("");
+            clearServiceFilter();
+
+            var tile = handle.closest(".tile");
+            var tiles = tilesInGrid();
+            var index = tiles.indexOf(tile);
+            var nextIndex = index + delta;
+            if (index < 0 || nextIndex < 0 || nextIndex >= tiles.length) {
+                return;
+            }
+            if (!reorder.keyboardMoved) {
+                reorder.keyboardOriginal = tiles.slice();
+            }
+            var reference = delta < 0 ? tiles[nextIndex] : tiles[nextIndex].nextElementSibling;
+            if (!reference || reference === tile) {
+                reference = addButton;
+            }
+            grid.insertBefore(tile, reference);
+            reorder.keyboardMoved = true;
+            if (document.activeElement !== handle) {
+                handle.focus();
+            }
+        });
+
+        // A held arrow repeats keydown; persisting on keyup keeps that to one
+        // PUT per gesture. Listening on the document survives a lost focus.
+        document.addEventListener("keyup", function (event) {
+            if (!reorder.keyboardMoved) {
+                return;
+            }
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown" &&
+                event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+                return;
+            }
+            var original = reorder.keyboardOriginal;
+            reorder.keyboardOriginal = [];
+            reorder.keyboardMoved = false;
+            persistOrder(original);
+        });
 
         function isEditableTarget(target) {
             if (!target || typeof target.closest !== "function") {
@@ -800,7 +1162,7 @@
             var button = event.target && event.target.closest
                 ? event.target.closest("button[data-action]")
                 : null;
-            if (!button || !grid.contains(button) || state.busy) {
+            if (!button || !grid.contains(button) || !state.editing || state.busy) {
                 return;
             }
             var tile = button.closest(".tile");
@@ -820,6 +1182,10 @@
             if (!state.busy) {
                 openEditor("add", null);
             }
+        });
+
+        editToggle.addEventListener("click", function () {
+            setEditing(!state.editing);
         });
 
         cancelButton.addEventListener("click", function () {
@@ -986,6 +1352,7 @@
         });
 
         // The dialog starts closed with no prefix, so the redirect cannot apply.
+        setEditing(false);
         syncRedirect();
         updateSaveEnabled();
         setStatus("", "info");

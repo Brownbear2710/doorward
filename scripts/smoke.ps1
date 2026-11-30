@@ -1,14 +1,21 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Read-only route smoke test for the doorward front door.
+    Read-only smoke test for doorward's self-contained routes and embedded assets.
 
 .DESCRIPTION
-    Verifies the routes doorward must reproduce from the Express home-dashboard:
-    the dashboard, File Browser and ASCII Studio proxies, the bare /ascii
-    redirect, the intentionally unmounted /electricity route, and the Vite HMR
-    WebSocket. Only GET requests and one WebSocket handshake are performed, so
-    the test is safe to run repeatedly and never mutates server state.
+    Verifies the routes doorward serves itself: the dashboard, the live service
+    list, the embedded CSS/JS/font assets, the intentionally unmounted
+    /electricity route, and method rejection on the service-list API. No proxy
+    backend and no particular services.json is required.
+
+    The dashboard is compared with GET /api/services: the rendered tile count
+    must match the number of services returned by the API, an empty list must
+    show the empty state, and a populated list must show the filter bar.
+
+    Every request is a GET except one POST to /api/services that must be
+    rejected with 405 before any handler can change state, so the test is safe
+    to run against a live instance.
 
 .PARAMETER Base
     Origin to test. Defaults to http://localhost (the port-80 deployment).
@@ -73,27 +80,15 @@ function Get-HeaderValue {
 function Get-Http {
     param(
         [Parameter(Mandatory)][string]$Path,
-        [switch]$NoRedirect
+        [string]$Method = 'Get'
     )
 
     $uri = [Uri]::new($BaseUri, $Path)
-    $splat = @{
-        Uri                = $uri.AbsoluteUri
-        Method             = 'Get'
-        UseBasicParsing    = $true
-        SkipHttpErrorCheck = $true
-        TimeoutSec         = 10
-    }
-
-    if ($NoRedirect) {
-        # PS 7 emits a non-terminating "maximum redirection" error even with
-        # -SkipHttpErrorCheck, but still returns the 301/302 response object.
-        $splat['MaximumRedirection'] = 0
-        $splat['ErrorAction'] = 'SilentlyContinue'
-    }
 
     try {
-        return [pscustomobject]@{ Response = (Invoke-WebRequest @splat); Error = $null }
+        $response = Invoke-WebRequest -Uri $uri.AbsoluteUri -Method $Method `
+            -UseBasicParsing -SkipHttpErrorCheck -TimeoutSec 10
+        return [pscustomobject]@{ Response = $response; Error = $null }
     }
     catch {
         return [pscustomobject]@{ Response = $null; Error = $_.Exception.Message }
@@ -118,169 +113,112 @@ if (-not $BaseUri.IsAbsoluteUri -or $BaseUri.Scheme -notin @('http', 'https')) {
     exit 1
 }
 
-$wsScheme = if ($BaseUri.Scheme -eq 'https') { 'wss' } else { 'ws' }
-$wsUri = [Uri]::new(("{0}://{1}/ascii/" -f $wsScheme, $BaseUri.Authority))
-
 Write-Host ''
 Write-Host ("doorward smoke test -> {0}" -f $Base) -ForegroundColor Cyan
-Write-Host ("WebSocket target    -> {0}" -f $wsUri.AbsoluteUri) -ForegroundColor Cyan
-Write-Host 'Note: PORT (default 8080, PM2 sets 80) is a process setting and cannot be probed over HTTP.'
+Write-Host 'Scope: dashboard, service list, embedded assets and reserved routes (no proxy backend).'
 Write-Host ''
 
 # ---------------------------------------------------------------------------
-# Dashboard
+# 1. Dashboard shell
 # ---------------------------------------------------------------------------
 $probe = Get-Http -Path '/'
 $r = $probe.Response
 if ($null -eq $r) {
     Write-Check -Name 'GET / (dashboard)' -Pass $false `
-        -Expected 'HTTP 200 with dashboard HTML' -Actual ("request failed: {0}" -f $probe.Error)
-}
-else {
-    $markers = @('Dashboard :: Home', 'http://10.28.95.1', '/filebrowser', '/ascii/')
-    $missing = @($markers | Where-Object { -not $r.Content.Contains($_) })
-    $pass = ($r.StatusCode -eq 200) -and ($missing.Count -eq 0)
-    $missingText = if ($missing.Count -gt 0) { $missing -join ', ' } else { 'none' }
-    Write-Check -Name 'GET / (dashboard)' -Pass $pass `
-        -Expected '200 + title and all three tile URLs' `
-        -Actual ("status={0}; content-type={1}; missing markers: {2}" -f `
-            $r.StatusCode, (Get-HeaderValue -Response $r -Name 'Content-Type'), $missingText)
-}
-
-# ---------------------------------------------------------------------------
-# File Browser proxy (baseURL /filebrowser)
-# ---------------------------------------------------------------------------
-$probe = Get-Http -Path '/filebrowser/'
-$r = $probe.Response
-if ($null -eq $r) {
-    Write-Check -Name 'GET /filebrowser/' -Pass $false `
-        -Expected 'HTTP 200 from File Browser on 2711' -Actual ("request failed: {0}" -f $probe.Error)
-}
-else {
-    $ct = Get-HeaderValue -Response $r -Name 'Content-Type'
-    $pass = ($r.StatusCode -eq 200) -and ($ct -like 'text/html*') -and ($r.RawContentLength -gt 0)
-    Write-Check -Name 'GET /filebrowser/' -Pass $pass `
-        -Expected '200 text/html with a non-empty body' `
-        -Actual ("status={0}; content-type={1}; bytes={2}" -f $r.StatusCode, $ct, $r.RawContentLength)
-}
-
-# /filebrowser/health only works if the /filebrowser prefix reaches File Browser
-# untouched; a stripped prefix would hit File Browser's /health instead.
-$probe = Get-Http -Path '/filebrowser/health'
-$r = $probe.Response
-if ($null -eq $r) {
-    Write-Check -Name 'GET /filebrowser/health (prefix preserved)' -Pass $false `
-        -Expected 'HTTP 200 JSON from File Browser' -Actual ("request failed: {0}" -f $probe.Error)
-}
-else {
-    $ct = Get-HeaderValue -Response $r -Name 'Content-Type'
-    $pass = ($r.StatusCode -eq 200) -and ($ct -like 'application/json*') -and
-            ($r.Content -match '"ok"')
-    Write-Check -Name 'GET /filebrowser/health (prefix preserved)' -Pass $pass `
-        -Expected '200 application/json containing "ok"' `
-        -Actual ("status={0}; content-type={1}; body={2}" -f $r.StatusCode, $ct, $r.Content.Trim())
-}
-
-# ---------------------------------------------------------------------------
-# ASCII Studio proxy (Vite base /ascii/)
-# ---------------------------------------------------------------------------
-$probe = Get-Http -Path '/ascii/'
-$r = $probe.Response
-if ($null -eq $r) {
-    Write-Check -Name 'GET /ascii/' -Pass $false `
-        -Expected 'HTTP 200 from Vite on 2710' -Actual ("request failed: {0}" -f $probe.Error)
-}
-else {
-    $marker = 'src="/ascii/src/main.tsx"'
-    $ct = Get-HeaderValue -Response $r -Name 'Content-Type'
-    $pass = ($r.StatusCode -eq 200) -and ($ct -like 'text/html*') -and $r.Content.Contains($marker)
-    Write-Check -Name 'GET /ascii/' -Pass $pass `
-        -Expected ("200 text/html containing {0}" -f $marker) `
-        -Actual ("status={0}; content-type={1}; marker present={2}" -f `
-            $r.StatusCode, $ct, $r.Content.Contains($marker))
-}
-
-foreach ($path in @('/ascii/src/main.tsx', '/ascii/@vite/client')) {
-    $probe = Get-Http -Path $path
-    $r = $probe.Response
-    if ($null -eq $r) {
-        Write-Check -Name ("GET {0}" -f $path) -Pass $false `
-            -Expected 'HTTP 200 text/javascript' -Actual ("request failed: {0}" -f $probe.Error)
-        continue
-    }
-
-    $ct = Get-HeaderValue -Response $r -Name 'Content-Type'
-    $pass = ($r.StatusCode -eq 200) -and ($ct -like 'text/javascript*') -and ($r.RawContentLength -gt 0)
-    Write-Check -Name ("GET {0}" -f $path) -Pass $pass `
-        -Expected '200 text/javascript with a non-empty body' `
-        -Actual ("status={0}; content-type={1}; bytes={2}" -f $r.StatusCode, $ct, $r.RawContentLength)
-}
-
-# ---------------------------------------------------------------------------
-# Bare /ascii redirect (must not be swallowed by the prefix proxy)
-# ---------------------------------------------------------------------------
-$probe = Get-Http -Path '/ascii' -NoRedirect
-$r = $probe.Response
-if ($null -eq $r) {
-    Write-Check -Name 'GET /ascii (redirect)' -Pass $false `
-        -Expected 'HTTP 301 with Location /ascii/' -Actual ("request failed: {0}" -f $probe.Error)
-}
-else {
-    $location = Get-HeaderValue -Response $r -Name 'Location'
-    $resolved = $null
-    if ($location) {
-        try { $resolved = [Uri]::new($BaseUri, $location) } catch { $resolved = $null }
-    }
-    $pass = ($r.StatusCode -eq 301) -and ($null -ne $resolved) -and
-            ($resolved.PathAndQuery -eq '/ascii/')
-    Write-Check -Name 'GET /ascii (redirect)' -Pass $pass `
-        -Expected '301 with Location /ascii/' `
-        -Actual ("status={0}; location={1}" -f $r.StatusCode, $location)
-}
-
-$probe = Get-Http -Path '/ascii?smoke=1' -NoRedirect
-$r = $probe.Response
-if ($null -eq $r) {
-    Write-Check -Name 'GET /ascii?smoke=1 (query preserved)' -Pass $false `
-        -Expected 'HTTP 301 with Location /ascii/?smoke=1' `
+        -Expected '200 text/html with dashboard markers' `
         -Actual ("request failed: {0}" -f $probe.Error)
 }
 else {
-    $location = Get-HeaderValue -Response $r -Name 'Location'
-    $resolved = $null
-    if ($location) {
-        try { $resolved = [Uri]::new($BaseUri, $location) } catch { $resolved = $null }
-    }
-    $pass = ($r.StatusCode -eq 301) -and ($null -ne $resolved) -and
-            ($resolved.PathAndQuery -eq '/ascii/?smoke=1')
-    Write-Check -Name 'GET /ascii?smoke=1 (query preserved)' -Pass $pass `
-        -Expected '301 with Location /ascii/?smoke=1' `
-        -Actual ("status={0}; location={1}" -f $r.StatusCode, $location)
+    $ct = Get-HeaderValue -Response $r -Name 'Content-Type'
+    $markers = @(
+        'Dashboard :: Home',
+        'id="service-grid"',
+        '/css/style.css',
+        '/css/icons.css',
+        '/js/icons.js',
+        '/js/dashboard.js'
+    )
+    $missing = @($markers | Where-Object { -not $r.Content.Contains($_) })
+    $hasCdn = $r.Content.Contains('cdnjs.cloudflare.com')
+    $pass = ($r.StatusCode -eq 200) -and ($ct -like 'text/html*') -and
+            ($missing.Count -eq 0) -and (-not $hasCdn)
+    $missingText = if ($missing.Count -gt 0) { $missing -join ', ' } else { 'none' }
+    Write-Check -Name 'GET / (dashboard)' -Pass $pass `
+        -Expected '200 text/html; title, grid and local asset links; no CDN reference' `
+        -Actual ("status={0}; content-type={1}; missing markers: {2}; cdn reference={3}" -f `
+            $r.StatusCode, $ct, $missingText, $hasCdn)
 }
 
 # ---------------------------------------------------------------------------
-# Parity: /electricity is not mounted
+# 2. Live service list
 # ---------------------------------------------------------------------------
-$probe = Get-Http -Path '/electricity'
+$apiCount = -1
+$probe = Get-Http -Path '/api/services'
 $r = $probe.Response
 if ($null -eq $r) {
-    Write-Check -Name 'GET /electricity (intentionally unmounted)' -Pass $false `
-        -Expected 'HTTP 404' -Actual ("request failed: {0}" -f $probe.Error)
+    Write-Check -Name 'GET /api/services (JSON array)' -Pass $false `
+        -Expected '200 application/json returning a JSON array' `
+        -Actual ("request failed: {0}" -f $probe.Error)
 }
 else {
-    Write-Check -Name 'GET /electricity (intentionally unmounted)' -Pass ($r.StatusCode -eq 404) `
-        -Expected '404 (router exists but is not mounted)' `
-        -Actual ("status={0}" -f $r.StatusCode)
+    $ct = Get-HeaderValue -Response $r -Name 'Content-Type'
+    $parsed = $null
+    $parseError = $null
+    try {
+        $parsed = ConvertFrom-Json -InputObject $r.Content -NoEnumerate
+    }
+    catch {
+        $parseError = $_.Exception.Message
+    }
+
+    $isArray = ($null -ne $parsed) -and ($parsed -is [System.Array])
+    if ($isArray) { $apiCount = $parsed.Count }
+
+    $shape = if ($null -eq $parsed) { 'none' }
+             elseif ($isArray) { 'array' }
+             else { $parsed.GetType().Name }
+    $pass = ($r.StatusCode -eq 200) -and ($ct -like 'application/json*') -and $isArray
+    $detail = if ($parseError) { "parse error: {0}" -f $parseError } else { "shape={0}; count={1}" -f $shape, $apiCount }
+    Write-Check -Name 'GET /api/services (JSON array)' -Pass $pass `
+        -Expected '200 application/json returning a JSON array' `
+        -Actual ("status={0}; content-type={1}; {2}" -f $r.StatusCode, $ct, $detail)
 }
 
 # ---------------------------------------------------------------------------
-# Static dashboard asset
+# 3. Dashboard tiles match the API list
+# ---------------------------------------------------------------------------
+$probe = Get-Http -Path '/'
+$r = $probe.Response
+if ($null -eq $r) {
+    Write-Check -Name 'GET / (tiles match API)' -Pass $false `
+        -Expected 'rendered tile count equals the API element count' `
+        -Actual ("request failed: {0}" -f $probe.Error)
+}
+else {
+    $tileCount = [regex]::Matches($r.Content, 'class="tile"').Count
+    $hasEmptyState = $r.Content.Contains('No services yet')
+    $hasFilterBar = $r.Content.Contains('id="service-filter"')
+    $listKnown = $apiCount -ge 0
+    $stateMatches = if ($apiCount -eq 0) { $hasEmptyState }
+                    elseif ($apiCount -gt 0) { $hasFilterBar }
+                    else { $false }
+    $pass = ($r.StatusCode -eq 200) -and $listKnown -and
+            ($tileCount -eq $apiCount) -and $stateMatches
+    Write-Check -Name 'GET / (tiles match API)' -Pass $pass `
+        -Expected 'tile count equals API count; empty state at 0, filter bar above 0' `
+        -Actual ("status={0}; api count={1}; tiles={2}; empty state={3}; filter bar={4}" -f `
+            $r.StatusCode, $apiCount, $tileCount, $hasEmptyState, $hasFilterBar)
+}
+
+# ---------------------------------------------------------------------------
+# 4-8. Embedded assets
 # ---------------------------------------------------------------------------
 $probe = Get-Http -Path '/css/style.css'
 $r = $probe.Response
 if ($null -eq $r) {
     Write-Check -Name 'GET /css/style.css' -Pass $false `
-        -Expected 'HTTP 200 text/css' -Actual ("request failed: {0}" -f $probe.Error)
+        -Expected 'HTTP 200 text/css with a non-empty body' `
+        -Actual ("request failed: {0}" -f $probe.Error)
 }
 else {
     $ct = Get-HeaderValue -Response $r -Name 'Content-Type'
@@ -290,35 +228,112 @@ else {
         -Actual ("status={0}; content-type={1}; bytes={2}" -f $r.StatusCode, $ct, $r.RawContentLength)
 }
 
-# ---------------------------------------------------------------------------
-# Vite HMR WebSocket
-# ---------------------------------------------------------------------------
-$ws = $null
-$cts = $null
-$wsState = 'not connected'
-$wsError = $null
-
-try {
-    $ws = [System.Net.WebSockets.ClientWebSocket]::new()
-    # Vite's HMR server rejects handshakes without the 'vite-hmr' subprotocol,
-    # so offer the same one the browser's HMR client uses.
-    $ws.Options.AddSubProtocol('vite-hmr')
-    $cts = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(5))
-    $null = $ws.ConnectAsync($wsUri, $cts.Token).GetAwaiter().GetResult()
-    $wsState = [string]$ws.State
+$probe = Get-Http -Path '/css/icons.css'
+$r = $probe.Response
+if ($null -eq $r) {
+    Write-Check -Name 'GET /css/icons.css' -Pass $false `
+        -Expected '200 text/css containing @font-face and Font Awesome 6 Free' `
+        -Actual ("request failed: {0}" -f $probe.Error)
 }
-catch {
-    $wsError = $_.Exception.GetBaseException().Message
-}
-finally {
-    if ($null -ne $ws) { $ws.Dispose() }
-    if ($null -ne $cts) { $cts.Dispose() }
+else {
+    $ct = Get-HeaderValue -Response $r -Name 'Content-Type'
+    $hasFontFace = $r.Content.Contains('@font-face')
+    $hasFontName = $r.Content.Contains('Font Awesome 6 Free')
+    $pass = ($r.StatusCode -eq 200) -and ($ct -like 'text/css*') -and
+            ($r.RawContentLength -gt 0) -and $hasFontFace -and $hasFontName
+    Write-Check -Name 'GET /css/icons.css' -Pass $pass `
+        -Expected '200 text/css containing @font-face and Font Awesome 6 Free' `
+        -Actual ("status={0}; content-type={1}; bytes={2}; @font-face={3}; font name={4}" -f `
+            $r.StatusCode, $ct, $r.RawContentLength, $hasFontFace, $hasFontName)
 }
 
-$wsPass = ($null -eq $wsError) -and ($wsState -eq 'Open')
-$wsActual = if ($wsError) { "error: $wsError" } else { "state=$wsState" }
-Write-Check -Name 'WS /ascii/ (Vite HMR handshake)' -Pass $wsPass `
-    -Expected '101 Switching Protocols (ConnectAsync succeeds)' -Actual $wsActual
+$probe = Get-Http -Path '/css/fa-solid-900.woff2'
+$r = $probe.Response
+if ($null -eq $r) {
+    Write-Check -Name 'GET /css/fa-solid-900.woff2' -Pass $false `
+        -Expected '200 font/woff2 with a non-empty body' `
+        -Actual ("request failed: {0}" -f $probe.Error)
+}
+else {
+    $ct = Get-HeaderValue -Response $r -Name 'Content-Type'
+    $pass = ($r.StatusCode -eq 200) -and ($ct -eq 'font/woff2') -and ($r.RawContentLength -gt 0)
+    Write-Check -Name 'GET /css/fa-solid-900.woff2' -Pass $pass `
+        -Expected '200 font/woff2 with a non-empty body' `
+        -Actual ("status={0}; content-type={1}; bytes={2}" -f $r.StatusCode, $ct, $r.RawContentLength)
+}
+
+$probe = Get-Http -Path '/js/icons.js'
+$r = $probe.Response
+if ($null -eq $r) {
+    Write-Check -Name 'GET /js/icons.js' -Pass $false `
+        -Expected '200 JavaScript with a non-empty body' `
+        -Actual ("request failed: {0}" -f $probe.Error)
+}
+else {
+    $ct = Get-HeaderValue -Response $r -Name 'Content-Type'
+    $pass = ($r.StatusCode -eq 200) -and ($ct -like '*javascript*') -and ($r.RawContentLength -gt 0)
+    Write-Check -Name 'GET /js/icons.js' -Pass $pass `
+        -Expected '200 JavaScript with a non-empty body' `
+        -Actual ("status={0}; content-type={1}; bytes={2}" -f $r.StatusCode, $ct, $r.RawContentLength)
+}
+
+$probe = Get-Http -Path '/js/dashboard.js'
+$r = $probe.Response
+if ($null -eq $r) {
+    Write-Check -Name 'GET /js/dashboard.js' -Pass $false `
+        -Expected '200 JavaScript with a non-empty body' `
+        -Actual ("request failed: {0}" -f $probe.Error)
+}
+else {
+    $ct = Get-HeaderValue -Response $r -Name 'Content-Type'
+    $pass = ($r.StatusCode -eq 200) -and ($ct -like '*javascript*') -and ($r.RawContentLength -gt 0)
+    Write-Check -Name 'GET /js/dashboard.js' -Pass $pass `
+        -Expected '200 JavaScript with a non-empty body' `
+        -Actual ("status={0}; content-type={1}; bytes={2}" -f $r.StatusCode, $ct, $r.RawContentLength)
+}
+
+# ---------------------------------------------------------------------------
+# 9-10. Reserved and unmounted routes
+# ---------------------------------------------------------------------------
+$probe = Get-Http -Path '/css/'
+$r = $probe.Response
+if ($null -eq $r) {
+    Write-Check -Name 'GET /css/ (no directory listing)' -Pass $false `
+        -Expected 'HTTP 404' -Actual ("request failed: {0}" -f $probe.Error)
+}
+else {
+    Write-Check -Name 'GET /css/ (no directory listing)' -Pass ($r.StatusCode -eq 404) `
+        -Expected '404 (asset directories are never listed)' `
+        -Actual ("status={0}" -f $r.StatusCode)
+}
+
+$probe = Get-Http -Path '/electricity'
+$r = $probe.Response
+if ($null -eq $r) {
+    Write-Check -Name 'GET /electricity (intentionally unmounted)' -Pass $false `
+        -Expected 'HTTP 404' -Actual ("request failed: {0}" -f $probe.Error)
+}
+else {
+    Write-Check -Name 'GET /electricity (intentionally unmounted)' -Pass ($r.StatusCode -eq 404) `
+        -Expected '404 (route exists in no build)' `
+        -Actual ("status={0}" -f $r.StatusCode)
+}
+
+# ---------------------------------------------------------------------------
+# 11. Method rejection (the only non-GET request)
+# ---------------------------------------------------------------------------
+$probe = Get-Http -Path '/api/services' -Method 'Post'
+$r = $probe.Response
+if ($null -eq $r) {
+    Write-Check -Name 'POST /api/services (method rejected)' -Pass $false `
+        -Expected 'HTTP 405' -Actual ("request failed: {0}" -f $probe.Error)
+}
+else {
+    $allow = Get-HeaderValue -Response $r -Name 'Allow'
+    Write-Check -Name 'POST /api/services (method rejected)' -Pass ($r.StatusCode -eq 405) `
+        -Expected '405 before any handler can change state' `
+        -Actual ("status={0}; allow={1}" -f $r.StatusCode, $allow)
+}
 
 # ---------------------------------------------------------------------------
 # Summary

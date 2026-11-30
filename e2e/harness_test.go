@@ -108,6 +108,7 @@ type seedService struct {
 	Name     string `json:"name"`
 	URL      string `json:"url"`
 	Icon     string `json:"icon"`
+	Accent   string `json:"accent,omitempty"`
 	Proxy    string `json:"proxy,omitempty"`
 	Target   string `json:"target,omitempty"`
 	Redirect bool   `json:"redirect,omitempty"`

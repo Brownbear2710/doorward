@@ -37,9 +37,10 @@ doorward/
 ├── main.go, go.mod, ecosystem.config.js
 ├── internal/
 │   ├── config/config.go        # Config, Load
+│   ├── health/{health.go, health_test.go}  # service probes: up/down/unknown
 │   ├── proxy/proxy.go          # reverse proxy, Host rewrite, 502
 │   ├── services/{service.go, store.go, store_test.go}  # model, store
-│   ├── server/{server.go, api.go, middleware.go, server_test.go}  # routing, proxies
+│   ├── server/{server.go, api.go, health.go, middleware.go, server_test.go}  # routing, proxies, health API
 │   └── web/{assets.go, index.html, public/css/{style.css, icons.css, *.woff2}, public/js/{dashboard.js, icons.js}}
 ├── e2e/                        # separate Go module: Playwright, stubs, harness
 ├── scripts/{run-spare.ps1, smoke.ps1, e2e.ps1, e2e.sh}
@@ -92,10 +93,22 @@ go test -tags=e2e -count=1 -v ./...
 - One origin, one port; dashboard and proxies share the listener.
 - Every proxy comes from a service with `proxy`+`target`; the prefix forwards
   path/query unchanged and `Host` is rewritten to the target.
+- `accent` is an optional `#rrggbb` tile tint; empty means the default white
+  `#ffffff`. Only `services.Validate` owns that rule, and an invalid value
+  rejects the list.
 - A normal proxy service registers `<prefix>` and `<prefix>/`. A
   `redirect: true` service registers `GET <prefix>` as a `301` to `<prefix>/`
   (query kept) and `<prefix>/` as the proxy.
 - `GET /api/services` returns the live list; `PUT` replaces it fully (1 MiB cap, `400`/`500`, no auth).
+- `GET /api/health` is read-only and advisory: one entry per live service in
+  list order with `name`, `url`, optional `proxy`, and `status`
+  `up`/`down`/`unknown`; `[]` when empty, `application/json` plus
+  `Cache-Control: no-store`, `405` for other methods.
+- A `proxy`+`target` service is probed at its `target`; any other tile is probed
+  only when its URL is absolute `http`/`https`, otherwise the status is
+  `unknown`. Each probe is a `GET` with a 2 s timeout, no redirect following and
+  no environment HTTP proxy; below `500` is `up`, while `5xx`, dial/TLS/timeout
+  or a bad probe URL is `down`. Results never gate routing.
 - Reserved first segments: `api`, `css`, `js`.
 - `/electricity` → `404`; wrong method → `405`.
 - Missing, malformed, `null` or invalid `services.json` starts with an empty
@@ -111,6 +124,8 @@ go test -tags=e2e -count=1 -v ./...
 - Template: `internal/web/index.html`. CSS: `internal/web/public/css/style.css`.
   JS: `internal/web/public/js/dashboard.js`. Catalogue:
   `internal/web/public/js/icons.js`.
+- All dashboard base rules (body, `h1`, `.grid`, `.btn`, `.icon`, `.name`) live
+  in `style.css`; `index.html` has no inline `<style>` block.
 - Icons are local: `internal/web/public/css/icons.css` covers the 226 catalogue
   entries and loads `fa-solid-900.woff2` / `fa-brands-400.woff2` from the same
   directory. `index.html` must never regain a CDN `<link>`; the dashboard works
@@ -123,8 +138,10 @@ go test -tags=e2e -count=1 -v ./...
 - Keep tiles as `<a class="btn">`: e2e counts `a.btn` and expects one per service.
 - Mutation controls are gated by `#edit-toggle` and `body.is-editing`: the
   dashboard opens view-only, `#add-service` starts with `hidden`, and
-  `.tile-actions` appear only in edit mode. Do not reveal them via hover, focus
-  or touch CSS; add/edit/remove saves reload into view-only.
+  `.tile-actions` plus `.tile-handle` appear only in edit mode. `.tile-copy` is
+  the deliberate view-mode exception and stays visible. Do not reveal the edit
+  controls via hover, focus or touch CSS; add/edit/remove saves reload into
+  view-only.
 - An empty list renders `#empty-state` above the add tile, and the add tile
   stays hidden until **Edit**; `#service-filter`, `#filter-status` and
   `#filter-empty` render only when services exist. The filter matches tile names
@@ -140,6 +157,21 @@ go test -tags=e2e -count=1 -v ./...
   `redirect` checkbox; each tile carries the flag as `data-redirect`. Editing a
   service must preserve `redirect` (and any out-of-catalogue icon class), and a
   checked redirect without a proxy is rejected.
+- The editor's **Accent colour** input is `#service-accent`; a tile carries the
+  value as `data-accent` and, when set, an inline `--tile-accent` custom
+  property, which tints the icon, hover background, Proxied badge and Copy URL
+  hover. The editor preloads white when unset, preserves an existing accent, and
+  omits the default from `services.json`; the drag ghost and stale-check
+  identity keep the accent.
+- Services with `proxy` and `target` render
+  `<span class="tile-badge">Proxied</span>` inside the tile link; plain tiles do
+  not.
+- Each tile renders `<span class="tile-health" data-health="unknown" role="img"
+  aria-label="Health unknown" title="Health unknown"></span>` outside `a.btn`.
+  CSS puts the dot bottom-left: green `up`, red `down`, grey `unknown`.
+  `dashboard.js` refreshes `/api/health` on load, every 30 s and when the tab
+  becomes visible, matching by `name`+`url`+`proxy`; labels end with `Online`,
+  `Offline` and `Health unknown`, and a failed refresh keeps the last dots.
 - `icons.js` is a classic global script (`window.DOORWARD_ICON_GROUPS`) loaded
   before `dashboard.js`; it derives `fa-solid fa-<name>` or `fa-brands fa-<name>`
   into the hidden `#service-icon`.
@@ -163,8 +195,8 @@ pm2 save
 ```
 
 - A running process keeps the old image in memory until restarted.
-- Verify `/`, `/css/icons.css`, `/js/icons.js`, `/api/services`, `/filebrowser/`
-  and `/ascii/`, plus the bare `/ascii` 301, after the restart.
+- Verify `/`, `/css/icons.css`, `/js/icons.js`, `/api/services`, `/api/health`,
+  `/filebrowser/` and `/ascii/`, plus the bare `/ascii` 301, after the restart.
 - Never overwrite or delete live `services.json`. LAN-only: no auth, no TLS.
 
 ## Tests
@@ -177,6 +209,17 @@ pm2 save
 - Dashboard markup or behaviour changes need a test: the empty state (and absent
   filter bar) with no services, the populated filter and confirmation-dialog
   hooks, and the local `/css/icons.css` link with no CDN reference.
+- `accent` needs a round trip and invalid-value coverage in `services.Validate`
+  and `LoadFile`, plus a `PUT /api/services` save that persists the colour and
+  rejects a bad one with `400`.
+- Dashboard tests must cover `#service-accent`, `data-accent`/
+  `--tile-accent`, the Proxied badge and `.tile-copy`; e2e must cover view-mode
+  Copy URL and an accent edit that keeps `redirect`.
+- Health needs probe coverage: target instead of tile URL, absolute URLs as-is,
+  relative tiles `unknown`, `<500` as `up`, `5xx`/dial/timeout as `down`, the
+  2 s client, and `[]` for an empty list; `GET /api/health` (including `405`)
+  and the `.tile-health` markup need tests. e2e `TestTileHealthDots` covers
+  up/down/unknown and the Online/Offline labels.
 - Keep the raw `101` WebSocket upgrade test passing. Browser-only behaviour
   belongs in `e2e/`; do not duplicate every unit test.
 

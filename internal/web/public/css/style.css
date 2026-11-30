@@ -1,8 +1,95 @@
+:root {
+    --accent: #ffffff;
+    --accent-strong: #e6e6e6;
+}
+
 body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     background-color: #121212;
     color: #ffffff;
-    font-family: sans-serif;
-    margin: 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    margin: 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Base dashboard layout: heading, tile grid and the tile anchor       */
+/* ------------------------------------------------------------------ */
+
+h1 {
+    margin-bottom: 2rem;
+    color: var(--accent);
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 20px;
+    width: 90%;
+    max-width: 800px;
+}
+
+.btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 25px;
+    background-color: #1e1e1e;
+    color: white;
+    text-decoration: none;
+    border-radius: 12px;
+    border: 2px solid #333;
+    transition: all 0.3s ease;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+}
+
+/* The accent comes from the tile so each service can have its own colour. */
+.btn:hover {
+    transform: translateY(-5px);
+    color: #06272a;
+    background-color: var(--tile-accent);
+    border-color: var(--tile-accent);
+    box-shadow: 0 8px 15px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 8px 15px color-mix(in srgb, var(--tile-accent) 40%, transparent);
+}
+
+.icon {
+    font-size: 2.5rem;
+    margin-bottom: 15px;
+    color: var(--tile-accent);
+    transition: color 0.3s ease;
+}
+
+.btn:hover .icon {
+    color: #06272a;
+}
+
+.name {
+    font-weight: bold;
+    font-size: 1.1rem;
+}
+
+.tile-badge {
+    margin-top: 10px;
+    padding: 3px 10px;
+    color: var(--tile-accent);
+    font-size: 0.68rem;
+    font-weight: bold;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    border: 1px solid var(--tile-accent);
+    border-radius: 999px;
+}
+
+/* On the accent hover background the badge needs dark text to stay legible. */
+.btn:hover .tile-badge {
+    color: #06272a;
+    border-color: rgba(6, 39, 42, 0.55);
+    background-color: rgba(255, 255, 255, 0.22);
 }
 
 /* ------------------------------------------------------------------ */
@@ -23,7 +110,7 @@ body {
 .dashboard-header h1 {
     min-width: 0;
     margin: 0;
-    color: #00adb5;
+    color: var(--accent);
     font-size: clamp(1.35rem, 4vw, 2rem);
     line-height: 1.25;
 }
@@ -44,26 +131,27 @@ body {
 .edit-toggle:hover {
     color: #ffffff;
     background-color: #212b2c;
-    border-color: #00adb5;
+    border-color: var(--accent);
 }
 
 .edit-toggle[aria-pressed="true"] {
     color: #06272a;
-    background-color: #00adb5;
-    border-color: #00adb5;
+    background-color: var(--accent);
+    border-color: var(--accent);
 }
 
 .edit-toggle[aria-pressed="true"]:hover {
-    background-color: #02c2cb;
-    border-color: #02c2cb;
+    background-color: var(--accent-strong);
+    border-color: var(--accent-strong);
 }
 
 .edit-toggle:focus-visible {
-    outline: 2px solid #00adb5;
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
 .tile {
+    --tile-accent: var(--accent);
     position: relative;
     display: flex;
     min-width: 0;
@@ -116,8 +204,8 @@ body.is-editing .tile-actions {
 }
 
 .tile-action:hover {
-    background-color: #00adb5;
-    border-color: #00adb5;
+    background-color: var(--accent);
+    border-color: var(--accent);
     color: #06272a;
 }
 
@@ -128,13 +216,82 @@ body.is-editing .tile-actions {
 }
 
 .tile-action:focus-visible {
-    outline: 2px solid #00adb5;
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
 .tile-action:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+}
+
+/* Copying the tile URL works in view-only mode, so it is always visible. */
+.tile-copy {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    background-color: rgba(18, 18, 18, 0.9);
+    color: #d7e3e4;
+    border: 1px solid #3d4a4b;
+    border-radius: 50%;
+    cursor: pointer;
+    opacity: 0.85;
+    transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.tile-copy:hover,
+.tile-copy.is-copied {
+    opacity: 1;
+    background-color: var(--tile-accent);
+    border-color: var(--tile-accent);
+    color: #06272a;
+}
+
+.tile-copy:focus-visible {
+    outline: 2px solid var(--tile-accent);
+    outline-offset: 2px;
+}
+
+.tile-copy:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* The health dot is a status readout, not a control. Pointer events pass
+   through to the tile link, and the dark ring keeps it legible on the tile. */
+.tile-health {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    z-index: 2;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    pointer-events: none;
+    background-color: #8b949e;
+    box-shadow: 0 0 0 2px rgba(18, 18, 18, 0.9);
+    transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tile-health[data-health="up"] {
+    background-color: #3fb950;
+    box-shadow: 0 0 0 2px rgba(18, 18, 18, 0.9), 0 0 6px rgba(63, 185, 80, 0.55);
+}
+
+.tile-health[data-health="down"] {
+    background-color: #f85149;
+    box-shadow: 0 0 0 2px rgba(18, 18, 18, 0.9), 0 0 6px rgba(248, 81, 73, 0.55);
+}
+
+.tile-health[data-health="unknown"] {
+    background-color: #8b949e;
 }
 
 /* The reorder handle is a per-tile control like the actions: only Edit mode
@@ -170,13 +327,13 @@ body.is-editing .tile-handle {
 }
 
 .tile-handle:hover {
-    background-color: #00adb5;
-    border-color: #00adb5;
+    background-color: var(--accent);
+    border-color: var(--accent);
     color: #06272a;
 }
 
 .tile-handle:focus-visible {
-    outline: 2px solid #00adb5;
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
@@ -213,7 +370,8 @@ body.is-editing .tile-handle:disabled {
 }
 
 .tile-ghost .tile-handle,
-.tile-ghost .tile-actions {
+.tile-ghost .tile-actions,
+.tile-ghost .tile-copy {
     display: none;
 }
 
@@ -255,12 +413,12 @@ body.is-reordering {
     transform: translateY(-5px);
     color: #ffffff;
     background-color: #212b2c;
-    border-color: #00adb5;
-    box-shadow: 0 8px 15px rgba(0, 173, 181, 0.25);
+    border-color: var(--accent);
+    box-shadow: 0 8px 15px rgba(255, 255, 255, 0.18);
 }
 
 .add-tile:focus-visible {
-    outline: 2px solid #00adb5;
+    outline: 2px solid var(--accent);
     outline-offset: 3px;
 }
 
@@ -297,7 +455,7 @@ body.is-reordering {
     width: 64px;
     height: 64px;
     margin: 0 auto 18px;
-    color: #00adb5;
+    color: var(--accent);
 }
 
 .empty-state h2 {
@@ -344,8 +502,8 @@ body.is-reordering {
 
 .filter-field input[type="search"]:focus {
     outline: none;
-    border-color: #00adb5;
-    box-shadow: 0 0 0 3px rgba(0, 173, 181, 0.18);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18);
 }
 
 .filter-kbd {
@@ -493,7 +651,7 @@ body:not(.is-editing) .reorder-status:not([data-tone="error"]) {
 
 .editor-title {
     margin: 0;
-    color: #00adb5;
+    color: var(--accent);
     font-size: 1.25rem;
 }
 
@@ -528,8 +686,25 @@ body:not(.is-editing) .reorder-status:not([data-tone="error"]) {
 .editor input[type="text"]:focus,
 .editor input[type="search"]:focus {
     outline: none;
-    border-color: #00adb5;
-    box-shadow: 0 0 0 3px rgba(0, 173, 181, 0.18);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18);
+}
+
+.editor input[type="color"] {
+    width: 100%;
+    height: 42px;
+    padding: 3px;
+    box-sizing: border-box;
+    background-color: #121212;
+    border: 1px solid #3a3a3a;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.editor input[type="color"]:focus-visible {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18);
 }
 
 .editor-hint {
@@ -559,12 +734,12 @@ body:not(.is-editing) .reorder-status:not([data-tone="error"]) {
     width: 16px;
     height: 16px;
     margin: 2px 0 0;
-    accent-color: #00adb5;
+    accent-color: var(--accent);
     cursor: pointer;
 }
 
 .editor-check input[type="checkbox"]:focus-visible {
-    outline: 2px solid #00adb5;
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
@@ -598,13 +773,13 @@ body:not(.is-editing) .reorder-status:not([data-tone="error"]) {
 }
 
 .editor-icon-trigger:hover {
-    border-color: #00adb5;
+    border-color: var(--accent);
 }
 
 .editor-icon-trigger:focus-visible {
     outline: none;
-    border-color: #00adb5;
-    box-shadow: 0 0 0 3px rgba(0, 173, 181, 0.18);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18);
 }
 
 .editor-icon-trigger:disabled {
@@ -644,7 +819,7 @@ body:not(.is-editing) .reorder-status:not([data-tone="error"]) {
     width: 42px;
     height: 42px;
     background-color: #121212;
-    color: #00adb5;
+    color: var(--accent);
     font-size: 1.15rem;
     border: 1px solid #3a3a3a;
     border-radius: 8px;
@@ -712,7 +887,7 @@ body:not(.is-editing) .reorder-status:not([data-tone="error"]) {
 }
 
 .icon-option i {
-    color: #00adb5;
+    color: var(--accent);
     font-size: 1.1rem;
 }
 
@@ -722,18 +897,18 @@ body:not(.is-editing) .reorder-status:not([data-tone="error"]) {
 }
 
 .icon-option:hover {
-    border-color: #00adb5;
+    border-color: var(--accent);
     color: #ffffff;
 }
 
 .icon-option[aria-selected="true"] {
-    background-color: rgba(0, 173, 181, 0.16);
-    border-color: #00adb5;
+    background-color: rgba(255, 255, 255, 0.12);
+    border-color: var(--accent);
     color: #ffffff;
 }
 
 .icon-option:focus-visible {
-    outline: 2px solid #00adb5;
+    outline: 2px solid var(--accent);
     outline-offset: -2px;
 }
 
@@ -815,22 +990,22 @@ body:not(.is-editing) .reorder-status:not([data-tone="error"]) {
 }
 
 .editor-button:hover {
-    border-color: #00adb5;
+    border-color: var(--accent);
 }
 
 .editor-button.primary {
     color: #06272a;
-    background-color: #00adb5;
-    border-color: #00adb5;
+    background-color: var(--accent);
+    border-color: var(--accent);
 }
 
 .editor-button.primary:hover {
-    background-color: #02c2cb;
-    border-color: #02c2cb;
+    background-color: var(--accent-strong);
+    border-color: var(--accent-strong);
 }
 
 .editor-button:focus-visible {
-    outline: 2px solid #00adb5;
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 

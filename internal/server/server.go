@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/Brownbear2710/doorward/internal/config"
+	"github.com/Brownbear2710/doorward/internal/health"
 	"github.com/Brownbear2710/doorward/internal/proxy"
 	"github.com/Brownbear2710/doorward/internal/services"
 	"github.com/Brownbear2710/doorward/internal/web"
@@ -21,7 +22,8 @@ import (
 // but the service list can be replaced at runtime, so the mux that routes
 // service prefixes lives behind a mutex and is swapped as a whole.
 type Server struct {
-	store *services.Store
+	store        *services.Store
+	healthClient *http.Client
 
 	applyMu sync.Mutex
 	mu      sync.RWMutex
@@ -31,7 +33,10 @@ type Server struct {
 // New loads the service list and builds the mux from it; stored targets are
 // validated by the store before they reach build.
 func New(cfg config.Config) (*Server, error) {
-	s := &Server{store: services.NewStore(cfg.ServicesPath)}
+	s := &Server{
+		store:        services.NewStore(cfg.ServicesPath),
+		healthClient: health.NewClient(health.DefaultTimeout),
+	}
 	handler, err := s.build(s.store.List())
 	if err != nil {
 		return nil, err
@@ -58,6 +63,7 @@ func (s *Server) build(list []services.Service) (http.Handler, error) {
 	mux.Handle("GET /js/", web.Static())
 	mux.HandleFunc("GET /api/services", s.getServices)
 	mux.HandleFunc("PUT /api/services", s.putServices)
+	mux.HandleFunc("GET /api/health", s.getHealth)
 
 	// services.Validate only accepts unique, literal, non-reserved prefixes, so
 	// every pattern below is a valid, non-conflicting ServeMux pattern and

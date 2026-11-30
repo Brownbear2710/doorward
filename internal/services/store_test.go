@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -23,7 +24,8 @@ func TestLoadFile(t *testing.T) {
 		path := write(t, "valid.json", `[
 			{"name": "Router", "url": "http://10.0.0.1", "icon": "fa-solid fa-wifi"},
 			{"name": "Docs", "url": "https://example.test/docs", "icon": "fa-solid fa-book"},
-			{"name": "ASCII Studio", "url": "/ascii/", "icon": "fa-solid fa-font", "proxy": "/ascii", "target": "http://127.0.0.1:2710", "redirect": true}
+			{"name": "ASCII Studio", "url": "/ascii/", "icon": "fa-solid fa-font", "proxy": "/ascii", "target": "http://127.0.0.1:2710", "redirect": true},
+			{"name": "Media", "url": "/media/", "icon": "fa-solid fa-photo-film", "accent": "#ff8800"}
 		]`)
 
 		list, err := LoadFile(path)
@@ -34,11 +36,12 @@ func TestLoadFile(t *testing.T) {
 			{Name: "Router", URL: "http://10.0.0.1", Icon: "fa-solid fa-wifi"},
 			{Name: "Docs", URL: "https://example.test/docs", Icon: "fa-solid fa-book"},
 			{Name: "ASCII Studio", URL: "/ascii/", Icon: "fa-solid fa-font", Proxy: "/ascii", Target: "http://127.0.0.1:2710", Redirect: true},
+			{Name: "Media", URL: "/media/", Icon: "fa-solid fa-photo-film", Accent: "#ff8800"},
 		}
 		if len(list) != len(want) {
 			t.Fatalf("len(list) = %d, want %d", len(list), len(want))
 		}
-		// Full struct equality also proves redirect survives the JSON round trip.
+		// Full struct equality also proves redirect and accent survive the JSON round trip.
 		for i := range want {
 			if list[i] != want[i] {
 				t.Errorf("list[%d] = %+v, want %+v", i, list[i], want[i])
@@ -86,12 +89,31 @@ func TestLoadFile(t *testing.T) {
 			"null is not a list":     `null`,
 			"incomplete service":     `[{"name": "Router"}]`,
 			"redirect without proxy": `[{"name": "A", "url": "/a", "icon": "i", "redirect": true}]`,
+			"accent not a colour":    `[{"name": "A", "url": "/a", "icon": "i", "accent": "teal"}]`,
+			"accent too short":       `[{"name": "A", "url": "/a", "icon": "i", "accent": "#12345"}]`,
 		} {
 			t.Run(name, func(t *testing.T) {
 				if _, err := LoadFile(write(t, "bad.json", content)); err == nil {
 					t.Fatal("LoadFile accepted invalid contents")
 				}
 			})
+		}
+	})
+
+	t.Run("accent error names the field", func(t *testing.T) {
+		_, err := LoadFile(write(t, "accent-bad.json", `[{"name": "A", "url": "/a", "icon": "i", "accent": "teal"}]`))
+		if err == nil || !strings.Contains(err.Error(), "service 1: accent must be a #rrggbb colour") {
+			t.Fatalf("err = %v, want an accent message naming the field", err)
+		}
+	})
+
+	t.Run("uppercase accent is accepted unnormalised", func(t *testing.T) {
+		list, err := LoadFile(write(t, "accent-upper.json", `[{"name":"A","url":"/a","icon":"i","accent":"#FF8800"}]`))
+		if err != nil {
+			t.Fatalf("LoadFile rejected an uppercase accent: %v", err)
+		}
+		if got := list[0].Accent; got != "#FF8800" {
+			t.Errorf("Accent = %q, want %q", got, "#FF8800")
 		}
 	})
 

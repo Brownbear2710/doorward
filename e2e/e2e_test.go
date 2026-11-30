@@ -888,6 +888,263 @@ func TestEditingASCIIKeepsRedirect(t *testing.T) {
 	}
 }
 
+// TestTileCopyAndProxiedBadge covers the view-mode tile affordances: only
+// proxied services carry the badge, Copy works without Edit mode, and a custom
+// accent tints the icon through the tile's own custom property.
+func TestTileCopyAndProxiedBadge(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorwardWithSeed(t, []seedService{
+		{Name: "Router Admin", URL: "http://10.28.95.1", Icon: "fa-solid fa-wifi"},
+		{
+			Name:   "File Browser",
+			URL:    "/filebrowser",
+			Icon:   "fa-solid fa-folder",
+			Proxy:  "/filebrowser",
+			Target: fb.URL(),
+		},
+		{
+			Name:     "ASCII Studio",
+			URL:      "/ascii/",
+			Icon:     "fa-solid fa-font",
+			Accent:   "#ff8800",
+			Proxy:    "/ascii",
+			Target:   ascii.URL(),
+			Redirect: true,
+		},
+	})
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	// The dashboard opens view-only, so both controls have to work there: the
+	// badge marks exactly the services doorward proxies, and Copy is available
+	// on every tile without revealing the edit actions.
+	if err := expect.Locator(page.Locator(".tile-badge:visible")).ToHaveCount(2); err != nil {
+		t.Fatalf("visible Proxied badges: %v", err)
+	}
+	for _, name := range []string{"File Browser", "ASCII Studio"} {
+		badge := page.Locator(`.tile[data-name="` + name + `"] .tile-badge`)
+		if err := expect.Locator(badge).ToBeVisible(); err != nil {
+			t.Fatalf("%s .tile-badge: %v", name, err)
+		}
+		if err := expect.Locator(badge).ToHaveText("Proxied"); err != nil {
+			t.Fatalf("%s .tile-badge text: %v", name, err)
+		}
+	}
+	if err := expect.Locator(page.Locator(`.tile[data-name="Router Admin"] .tile-badge`)).ToHaveCount(0); err != nil {
+		t.Fatalf("Router Admin .tile-badge: %v", err)
+	}
+	if err := expect.Locator(page.Locator(".tile-copy:visible")).ToHaveCount(3); err != nil {
+		t.Fatalf("visible Copy buttons in view mode: %v", err)
+	}
+
+	// Stub the async clipboard after load. The dashboard reads it at click
+	// time, so this exercises the same view-mode path a user hits.
+	if _, err := page.Evaluate(`() => {
+		window.__doorwardCopied = null;
+		var stub = { writeText: function (text) { window.__doorwardCopied = text; return Promise.resolve(); } };
+		try { Object.defineProperty(navigator, "clipboard", { configurable: true, value: stub }); }
+		catch (err) { navigator.clipboard.writeText = stub.writeText; }
+	}`); err != nil {
+		t.Fatalf("stub the clipboard: %v", err)
+	}
+
+	if err := page.Locator(`.tile[data-name="ASCII Studio"] .tile-copy`).Click(); err != nil {
+		t.Fatalf("click Copy on ASCII Studio: %v", err)
+	}
+	if _, err := page.WaitForFunction("() => window.__doorwardCopied !== null", nil); err != nil {
+		t.Fatalf("wait for the copied URL: %v", err)
+	}
+	copied, err := page.Evaluate(`() => window.__doorwardCopied`)
+	if err != nil {
+		t.Fatalf("read the copied URL: %v", err)
+	}
+	if text, ok := copied.(string); !ok || text != srv.base+"/ascii/" {
+		t.Fatalf("copied URL = %v, want %s/ascii/", copied, srv.base)
+	}
+	if err := expect.Locator(page.Locator("#copy-status")).ToHaveText("URL copied."); err != nil {
+		t.Fatalf("#copy-status after Copy: %v", err)
+	}
+
+	// The accent is rendered twice: as the tile attribute the editor reads
+	// back, and as the custom property that colours the icon.
+	tile := page.Locator(`.tile[data-name="ASCII Studio"]`)
+	if err := expect.Locator(tile).ToHaveAttribute("data-accent", "#ff8800"); err != nil {
+		t.Fatalf("ASCII Studio data-accent: %v", err)
+	}
+	accent, err := page.Evaluate(`() => getComputedStyle(document.querySelector('.tile[data-name="ASCII Studio"]')).getPropertyValue("--tile-accent").trim()`)
+	if err != nil {
+		t.Fatalf("read the ASCII Studio tile accent: %v", err)
+	}
+	if accent != "#ff8800" {
+		t.Fatalf("ASCII Studio --tile-accent = %v, want #ff8800", accent)
+	}
+	iconColor, err := page.Evaluate(`() => getComputedStyle(document.querySelector('.tile[data-name="ASCII Studio"] .icon')).color`)
+	if err != nil {
+		t.Fatalf("read the ASCII Studio icon colour: %v", err)
+	}
+	if iconColor != "rgb(255, 136, 0)" {
+		t.Fatalf("ASCII Studio icon colour = %v, want rgb(255, 136, 0)", iconColor)
+	}
+}
+
+// TestTileHealthDots covers the initial /api/health refresh: a reachable
+// absolute tile is Online, a dead one is Offline, and a portal-relative tile
+// has nothing to probe, so it stays Health unknown.
+func TestTileHealthDots(t *testing.T) {
+	live := newStub(func(_ *stub, w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	t.Cleanup(live.Close)
+
+	dead := newStub(func(_ *stub, _ http.ResponseWriter, _ *http.Request) {})
+	dead.Close()
+
+	srv := startDoorwardWithSeed(t, []seedService{
+		{Name: "Online", URL: live.URL(), Icon: "fa-solid fa-wifi"},
+		{Name: "Offline", URL: dead.URL(), Icon: "fa-solid fa-plug"},
+		{Name: "Local", URL: "/local", Icon: "fa-solid fa-house"},
+	})
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	dots := page.Locator(".tile-health")
+	if err := expect.Locator(dots).ToHaveCount(3); err != nil {
+		t.Fatalf(".tile-health count: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if err := expect.Locator(dots.Nth(i)).ToBeVisible(); err != nil {
+			t.Fatalf(".tile-health %d visibility: %v", i, err)
+		}
+	}
+
+	// ToHaveAttribute auto-waits for the async fetch, so this exercises the
+	// initial refresh rather than the 30-second polling interval.
+	for _, want := range []struct{ name, health string }{
+		{"Online", "up"},
+		{"Offline", "down"},
+		{"Local", "unknown"},
+	} {
+		dot := page.Locator(`.tile[data-name="` + want.name + `"] .tile-health`)
+		if err := expect.Locator(dot).ToHaveAttribute("data-health", want.health); err != nil {
+			t.Fatalf("%s data-health: %v", want.name, err)
+		}
+	}
+
+	// The accessible label names the service so a screen reader can tell the
+	// dots apart; the title is the hover fallback.
+	for _, name := range []string{"Online", "Offline"} {
+		dot := page.Locator(`.tile[data-name="` + name + `"] .tile-health`)
+		label, err := dot.GetAttribute("aria-label")
+		if err != nil {
+			t.Fatalf("%s aria-label: %v", name, err)
+		}
+		title, err := dot.GetAttribute("title")
+		if err != nil {
+			t.Fatalf("%s title: %v", name, err)
+		}
+		if !strings.Contains(label, name) && !strings.Contains(title, name) {
+			t.Fatalf("%s dot label = %q, title = %q; want one to mention %s", name, label, title, name)
+		}
+	}
+}
+
+// TestEditingTileAccent covers the accent field round trip: editing ASCII
+// Studio saves a custom colour, keeps its redirect flag, and the reloaded tile
+// renders the new tint.
+func TestEditingTileAccent(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorward(t, fb, ascii)
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	tile := page.Locator(`.tile[data-name="ASCII Studio"]`)
+	if err := page.Locator("#edit-toggle").Click(); err != nil {
+		t.Fatalf("click Edit before editing ASCII: %v", err)
+	}
+	if err := tile.Locator(`button[data-action="edit"]`).Click(); err != nil {
+		t.Fatalf("click edit on ASCII tile: %v", err)
+	}
+
+	// beginEdit opens the dialog before its GET /api/services returns; the save
+	// button only enables once the record has loaded into the fields.
+	save := page.Locator("#service-save")
+	waitFor(t, "the ASCII editor to load its current values", func() bool {
+		enabled, err := save.IsEnabled()
+		return err == nil && enabled
+	})
+
+	// The seed leaves ASCII Studio unset, so the editor shows the default white.
+	accentInput := page.Locator("#service-accent")
+	value, err := accentInput.InputValue()
+	if err != nil {
+		t.Fatalf("read #service-accent: %v", err)
+	}
+	if value != "#ffffff" {
+		t.Fatalf("#service-accent for an unset tile = %q, want #ffffff", value)
+	}
+
+	// input[type=color] cannot be filled as text, so set it in-page and fire
+	// the input event that updates the preview and the save state.
+	if _, err := page.Evaluate(`() => {
+		var input = document.getElementById("service-accent");
+		input.value = "#22cc88";
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+	}`); err != nil {
+		t.Fatalf("set #service-accent: %v", err)
+	}
+
+	// The save handler PUTs and then reloads. A marker set now vanishes with
+	// the old JS realm, so waiting for it to disappear proves the PUT reached
+	// disk before services.json is read below.
+	if _, err := page.Evaluate(`() => { window.__doorwardBeforeAccentSave = true; }`); err != nil {
+		t.Fatalf("mark the page before save: %v", err)
+	}
+	if err := save.Click(); err != nil {
+		t.Fatalf("click save on ASCII tile: %v", err)
+	}
+	if _, err := page.WaitForFunction("() => window.__doorwardBeforeAccentSave === undefined", nil); err != nil {
+		t.Fatalf("wait for the dashboard reload after save: %v", err)
+	}
+
+	tile = page.Locator(`.tile[data-name="ASCII Studio"]`)
+	if err := expect.Locator(tile).ToHaveAttribute("data-accent", "#22cc88"); err != nil {
+		t.Fatalf("ASCII Studio data-accent after save: %v", err)
+	}
+	iconColor, err := page.Evaluate(`() => getComputedStyle(document.querySelector('.tile[data-name="ASCII Studio"] .icon')).color`)
+	if err != nil {
+		t.Fatalf("read the ASCII Studio icon colour after save: %v", err)
+	}
+	if iconColor != "rgb(34, 204, 136)" {
+		t.Fatalf("ASCII Studio icon colour after save = %v, want rgb(34, 204, 136)", iconColor)
+	}
+
+	path := servicesFile(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s after save: %v", path, err)
+	}
+	for _, want := range []string{
+		`"accent": "#22cc88"`,
+		`"redirect": true`,
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("%s after save = %s, want it to contain %s", path, data, want)
+		}
+	}
+}
+
 // TestASCIITileNavigates covers clicking the ASCII tile through the proxy.
 func TestASCIITileNavigates(t *testing.T) {
 	fb, ascii := newStubs(t)

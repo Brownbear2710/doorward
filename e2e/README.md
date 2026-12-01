@@ -7,12 +7,14 @@ deployment services whose proxy targets are two in-process stub backends, and
 drives headless Chromium through the dashboard and its view-only Edit gate, both
 proxies, the bare `/ascii` redirect, a WebSocket upgrade, the embedded static
 assets, the self-hosted icon fonts, the per-tile health dots, the empty intro
-state, tile filtering with the `/` shortcut, the styled remove dialog, view-mode
-Copy URL with the per-tile accent and Proxied badge, edit-mode drag before and
-after a target plus keyboard reordering, and three dashboard editor round trips:
-adding and removing a service, editing ASCII Studio without dropping its
-`redirect` flag, and changing a tile's accent, plus a phone-sized editor whose
-footer actions stay visible when the viewport shrinks.
+state, the responsive shell with its phone drawer, category/favourite/recent
+filters, density and keyboard shortcuts, tile filtering with the `/` shortcut,
+the styled remove dialog, view-mode Copy URL with the per-tile accent and
+Proxied badge, edit-mode drag before and after a target plus keyboard reordering,
+and three dashboard editor round trips: adding and removing a service, editing
+ASCII Studio without dropping its `redirect` flag, and changing a tile's accent,
+plus a phone-sized editor whose footer actions stay visible when the viewport
+shrinks.
 
 Every tile and proxy route is data-driven, so the suite no longer sets
 `FILEBROWSER_URL` or `ASCII_URL`; both variables are retired. The harness seeds
@@ -26,10 +28,13 @@ dependency-free and a plain `go test ./...` never compiles it.
 
 | Test | Request | Assertion |
 |---|---|---|
-| `TestDashboardShowsTiles` | `GET /` | title `Dashboard :: Home`; exactly three `a.btn` tiles with `href` `http://10.28.95.1`, `/filebrowser`, `/ascii/` (and matching names); `.tile[data-name="ASCII Studio"]` has `data-redirect="true"` and `.tile[data-name="File Browser"]` has `data-redirect="false"`; no `#empty-state`; `#service-filter` is visible; `#edit-toggle` is visible with text `Edit`; `#add-service` is hidden; zero `.tile-actions` are visible |
+| `TestDashboardShowsTiles` | `GET /` | title `Dashboard :: Home`; exactly three `a.btn` tiles with `href` `http://10.28.95.1`, `/filebrowser`, `/ascii/` (and matching names); `.tile[data-name="ASCII Studio"]` has `data-redirect="true"` and `.tile[data-name="File Browser"]` has `data-redirect="false"`; no `#empty-state`; `#service-filter` is visible; `#edit-toggle` is visible with text `Edit`; `#add-service` is hidden; zero `.tile-actions` are visible; `#dashboard-sidebar` and `#dashboard-footer` are visible and `#nav-toggle` is hidden |
 | `TestEditModeGatesEditing` | `GET /`, hover a tile, click `#edit-toggle`, open and cancel remove, click Done, resize to 390x600 and repeat | View mode: toggle `Edit` with `aria-pressed="false"`, `#add-service` hidden, zero visible `.tile-actions`, and hover leaves them `visibility: hidden`. Edit mode: toggle `Done` with `aria-pressed="true"`, add visible, three visible `.tile-actions`; `#confirm-dialog` opens for remove and Cancel keeps edit mode active. Done hides Add and all actions. At 390x600 view mode stays at zero actions and Edit/Done still reveal and hide them |
 | `TestIconsAreSelfHosted` | `GET /`; wait for `document.fonts.ready`, read the Router Admin `fa-wifi` glyph, load both families | `::before` content is a glyph; family contains `Font Awesome 6 Free`; both `document.fonts.load` calls return a face; loaded resources include `/css/icons.css`, `/css/fa-solid-900.woff2` and `/css/fa-brands-400.woff2`; no request leaves the doorward origin |
-| `TestEmptyDashboardIntro` | start with `services.json` = `[]`, `GET /`, click `#edit-toggle`, click `#add-service`, cancel, click Done | `#empty-state` visible with `#empty-title` `No services yet` and copy mentioning **Edit**; zero `a.btn`; no `#service-filter`; `#add-service` starts hidden, Edit reveals it, it opens `#service-editor`, Cancel closes it, and Done hides Add again |
+| `TestEmptyDashboardIntro` | start with `services.json` = `[]`, `GET /`, click `#edit-toggle`, click `#add-service`, cancel, click Done | `#empty-state` visible with `#empty-title` `No services yet` and copy mentioning **Edit**; zero `a.btn`; `#dashboard-sidebar`, `#nav-toggle` and `#recent-strip` hidden while `#dashboard-footer` is visible; no `#service-filter`; `#add-service` starts hidden, Edit reveals it, it opens `#service-editor`, Cancel closes it, and Done hides Add again |
+| `TestResponsiveShellNavigation` | `GET /`, resize to 390x600, click `#nav-toggle`, press Escape, reopen and click `#nav-close`, reopen and click `#nav-backdrop` near the right edge | Desktop: `#dashboard-sidebar` and `#dashboard-footer` visible, `#nav-toggle` hidden, `#clock` non-empty. Phone: `#nav-toggle` visible and the sidebar hidden; opening sets `body.is-nav-open`, `aria-expanded="true"`, shows the sidebar, focuses the first `.nav-filter`, and keeps `document.documentElement.scrollWidth <= window.innerWidth + 1`. Escape clears the class, hides the rail and returns focus to the hamburger; `#nav-close` and the backdrop clear the open state and set `aria-expanded="false"` |
+| `TestCategoryFavoriteRecents` | custom seed of Router Admin, Media Server (`category: "Media"`) and File Browser (`favorite: true`, proxied); click the Media category, Favourites, All services; edit Media Server to category `Work` + favourite; click File Browser, go back, click Recent, then the recent chip | the Media category leaves one visible tile and carries `aria-current="page"`; Favourites leaves only File Browser; All restores three; after the save the tile has `data-category="Work"`, `data-favorite="true"`, `.tile-category` `Work` and one `.tile-favorite`, and `services.json` contains `"category": "Work"` and `"favorite": true`; `#recent-strip` shows at least one `a.recent-link`, Recent leaves one tile, and the chip reaches `/filebrowser/` |
+| `TestDensityAndShortcuts` | click `#density-toggle`, reload; press `?`, click `#shortcuts-close`, press `e` twice | compact mode sets `body.is-compact`, `aria-pressed="true"` and the label `Comfortable`, and survives a reload; `?` opens `#shortcuts-dialog` and Close hides it; `e` toggles `#edit-toggle` between `Done` and `Edit` |
 | `TestFilterTilesAndSlashShortcut` | press `/`, type `ascii`, fill `zzz`, press Escape; click `#edit-toggle`, open Add service, then press `/` inside `#service-name` | `/` focuses `#service-filter`; `ascii` leaves one visible `.tile` (ASCII Studio) and status `1 of 3 services`; `zzz` leaves none and shows `#filter-empty`; Escape clears and restores three tiles; `/` in the editor stays literal and keeps focus |
 | `TestReorderingTilesPersists` | `GET /`, click `#edit-toggle`, drag the ASCII Studio handle before the Router Admin tile, wait for `Order saved.`, then drag the File Browser handle before Router Admin again in the same Edit session | view mode starts with zero visible `.tile-handle`; Edit reveals three; `.tile-ghost` is present while dragging and gone after release; first order ASCII Studio, Router Admin, File Browser; Edit mode remains (Done plus three visible handles); second order ASCII Studio, File Browser, Router Admin; `services.json` matches both orders; no reload |
 | `TestKeyboardReorderingPersists` | `GET /`, click `#edit-toggle`, focus the ASCII Studio handle, press `ArrowUp`, wait for `Order saved.` | three `#service-grid .tile` tiles ordered Router Admin, ASCII Studio, File Browser; `services.json` matches; Edit mode remains with Done and three visible handles |
@@ -54,7 +59,8 @@ environment. Before each start it also writes `services.json` next to the test
 binary with the three deployment services (Router Admin, File Browser, ASCII
 Studio), using the stub origins as proxy targets; the empty-state test instead
 writes `[]` through `startDoorwardWithSeed`, so the server renders its intro.
-`seedService` mirrors that stored shape, including the optional `accent` field.
+`seedService` mirrors that stored shape, including the optional `accent`,
+`category` and `favorite` fields.
 The retired `FILEBROWSER_URL` and `ASCII_URL` variables are not used. Cleanup
 kills the process tree (`taskkill /T /F` on Windows, `Kill` elsewhere). Port 80,
 pm2 and the live `filebrowser-q` / `ascii-studio` processes are never touched.
@@ -149,7 +155,7 @@ offline once the browser is cached.
 
 ## Files
 
-- `e2e_test.go` — the twenty-one browser tests.
+- `e2e_test.go` — the twenty-four browser tests.
 - `harness_test.go` — `TestMain`, binary build, server lifecycle, Playwright
   startup, per-test contexts, cleanup and polling helpers.
 - `support_test.go` — assertion polling, header lookup and the concurrency-safe

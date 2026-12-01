@@ -135,18 +135,37 @@ go test -tags=e2e -count=1 -v ./...
 - `internal/web/assets.go` embeds `index.html` and `public/` and serves `.woff2`
   as `font/woff2`. Rebuild and restart after asset changes; there is no live
   reload.
-- Keep tiles as `<a class="btn">`: e2e counts `a.btn` and expects one per service.
+- The dashboard is one `.app-shell` grid: `#dashboard-header`,
+  `#dashboard-sidebar`, `#nav-backdrop`, `#dashboard-main` and
+  `#dashboard-footer`. Keep exactly one `.tile` and one `a.btn` per service, in
+  `services.json` order; recent chips are `a.recent-link`, never a `.tile` or
+  `.btn`.
+- The header holds `#nav-toggle` (mobile only), `#clock`, `#density-toggle` and
+  `#edit-toggle`. The rail is static above 900px and an off-canvas drawer at
+  900px and below. It opens with `body.is-nav-open`, sets `aria-expanded="true"`
+  and unhides `#nav-backdrop`; focus moves to the first `.nav-filter` and Tab is
+  trapped inside. Escape, the backdrop, `#nav-close` and any rail selection
+  close it and return focus to `#nav-toggle`; a desktop resize clears the open
+  state. The shell locks document scrolling and scrolls only the main pane, so
+  the page cannot scroll behind the drawer.
+- The rail lists `data-filter="all"`, `recent` and `favorite`, then one
+  `.nav-category` per unique tile category in first-seen order. The active item
+  carries `aria-current="page"`; categories come from the rendered tiles, never
+  from a second list.
 - Mutation controls are gated by `#edit-toggle` and `body.is-editing`: the
   dashboard opens view-only, `#add-service` starts with `hidden`, and
   `.tile-actions` plus `.tile-handle` appear only in edit mode. `.tile-copy` is
   the deliberate view-mode exception and stays visible. Do not reveal the edit
   controls via hover, focus or touch CSS; add/edit/remove saves reload into
   view-only.
-- An empty list renders `#empty-state` above the add tile, and the add tile
-  stays hidden until **Edit**; `#service-filter`, `#filter-status` and
-  `#filter-empty` render only when services exist. The filter matches tile names
-  live, `/` focuses it, Escape clears or blurs, and no matches show
-  `#filter-empty`.
+- An empty list renders `#empty-state` inside `#dashboard-main`, hides
+  `#dashboard-sidebar` and `#nav-toggle`, and omits `#service-filter`,
+  `#filter-status` and `#filter-empty`; the recent strip stays hidden and the
+  add tile stays hidden until **Edit**.
+- The text filter combines with the active rail filter and matches tile names.
+  The status reads `X of N services`, no matches show `#filter-empty`, `/`
+  focuses the filter, Escape clears it or blurs it, and starting a reorder
+  clears the query and the rail filter.
 - Remove confirms in `dialog#confirm-dialog` (Cancel / Remove) with errors in
   `#confirm-status`; do not reintroduce `confirm()` or `alert()`.
 - The editor body (`.editor-body`) scrolls independently while `.editor-footer`
@@ -163,6 +182,19 @@ go test -tags=e2e -count=1 -v ./...
   hover. The editor preloads white when unset, preserves an existing accent, and
   omits the default from `services.json`; the drag ghost and stale-check
   identity keep the accent.
+- The editor's **Category** input is `#service-category` with
+  `#category-options`; its **Show in Favourites** checkbox is
+  `#service-favorite`. Tiles carry `data-category`/`data-favorite` and render
+  `.tile-category`/`.tile-favorite` inside `a.btn`. `services.Validate` alone
+  owns the rules: a set category is 1-40 characters with no surrounding
+  whitespace, and an empty category or false favourite is omitted on save.
+  Editing must preserve both fields.
+- Recents use `localStorage["doorward.recent.v1"]` (newest first, max 6,
+  `{name,url}`), density uses `localStorage["doorward.density"]`
+  (`compact`/`comfortable`) and `body.is-compact`. `?` opens
+  `#shortcuts-dialog` and `e` toggles edit mode; both stay out of text fields
+  and open dialogs. The clock is a local readout and the footer has no build
+  version.
 - Services with `proxy` and `target` render
   `<span class="tile-badge">Proxied</span>` inside the tile link; plain tiles do
   not.
@@ -206,15 +238,21 @@ pm2 save
   `GET`/`PUT /api/services` and every `<proxy>` prefix are routes.
 - A `redirect: true` service needs the bare-prefix `301` (query kept), the
   subtree proxy, and a redirect round trip through the API.
-- Dashboard markup or behaviour changes need a test: the empty state (and absent
-  filter bar) with no services, the populated filter and confirmation-dialog
-  hooks, and the local `/css/icons.css` link with no CDN reference.
+- Dashboard markup or behaviour changes need a test: the app-shell IDs and one
+  `.tile`/`a.btn` per service, the empty state (hidden rail and hamburger, no
+  filter bar), the populated rail/filter and confirmation-dialog hooks, and the
+  local `/css/icons.css` link with no CDN reference.
 - `accent` needs a round trip and invalid-value coverage in `services.Validate`
   and `LoadFile`, plus a `PUT /api/services` save that persists the colour and
   rejects a bad one with `400`.
+- `category` and `favorite` need `LoadFile`/`Validate` coverage (40-rune
+  boundary, surrounding whitespace, empty category) and a `PUT /api/services`
+  round trip that persists both and rejects an invalid category with `400`.
 - Dashboard tests must cover `#service-accent`, `data-accent`/
-  `--tile-accent`, the Proxied badge and `.tile-copy`; e2e must cover view-mode
-  Copy URL and an accent edit that keeps `redirect`.
+  `--tile-accent`, the category/favourite hooks, the Proxied badge and
+  `.tile-copy`; e2e must cover view-mode Copy URL, an accent edit that keeps
+  `redirect`, the desktop rail and mobile drawer, category/favourite/recents,
+  density and the `?` shortcuts dialog.
 - Health needs probe coverage: target instead of tile URL, absolute URLs as-is,
   relative tiles `unknown`, `<500` as `up`, `5xx`/dial/timeout as `down`, the
   2 s client, and `[]` for an empty list; `GET /api/health` (including `405`)

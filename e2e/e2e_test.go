@@ -34,6 +34,18 @@ func TestDashboardShowsTiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The populated desktop shell keeps the rail and footer, with the drawer
+	// toggle reserved for narrow viewports.
+	if err := expect.Locator(page.Locator("#dashboard-sidebar")).ToBeVisible(); err != nil {
+		t.Fatalf("#dashboard-sidebar on a seeded dashboard: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#nav-toggle")).ToBeHidden(); err != nil {
+		t.Fatalf("#nav-toggle on a seeded desktop: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#dashboard-footer")).ToBeVisible(); err != nil {
+		t.Fatalf("#dashboard-footer on a seeded dashboard: %v", err)
+	}
+
 	tiles := page.Locator("a.btn")
 	if err := expect.Locator(tiles).ToHaveCount(3); err != nil {
 		t.Fatal(err)
@@ -334,6 +346,21 @@ func TestEmptyDashboardIntro(t *testing.T) {
 		t.Fatalf("goto /: %v", err)
 	}
 
+	// An empty dashboard has no rail to browse: the sidebar and hamburger stay
+	// hidden, the footer remains, and there are no recents to show.
+	if err := expect.Locator(page.Locator("#dashboard-sidebar")).ToBeHidden(); err != nil {
+		t.Fatalf("#dashboard-sidebar on an empty dashboard: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#nav-toggle")).ToBeHidden(); err != nil {
+		t.Fatalf("#nav-toggle on an empty dashboard: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#dashboard-footer")).ToBeVisible(); err != nil {
+		t.Fatalf("#dashboard-footer on an empty dashboard: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#recent-strip")).ToBeHidden(); err != nil {
+		t.Fatalf("#recent-strip on an empty dashboard: %v", err)
+	}
+
 	if err := expect.Locator(page.Locator("#empty-state")).ToBeVisible(); err != nil {
 		t.Fatalf("#empty-state: %v", err)
 	}
@@ -385,6 +412,370 @@ func TestEmptyDashboardIntro(t *testing.T) {
 	}
 	if err := expect.Locator(add).ToBeHidden(); err != nil {
 		t.Fatalf("#add-service after Done: %v", err)
+	}
+}
+
+// TestResponsiveShellNavigation covers the desktop rail and footer plus the
+// phone drawer: every open/close path, its focus handling and its width.
+func TestResponsiveShellNavigation(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorward(t, fb, ascii)
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	sidebar := page.Locator("#dashboard-sidebar")
+	navToggle := page.Locator("#nav-toggle")
+	if err := expect.Locator(sidebar).ToBeVisible(); err != nil {
+		t.Fatalf("#dashboard-sidebar on desktop: %v", err)
+	}
+	if err := expect.Locator(navToggle).ToBeHidden(); err != nil {
+		t.Fatalf("#nav-toggle on desktop: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#dashboard-footer")).ToBeVisible(); err != nil {
+		t.Fatalf("#dashboard-footer on desktop: %v", err)
+	}
+	waitFor(t, "#clock to show the current time", func() bool {
+		text, err := page.Locator("#clock").TextContent()
+		return err == nil && strings.TrimSpace(text) != ""
+	})
+
+	// At phone width the rail leaves the grid and becomes a drawer behind the
+	// hamburger; it must not widen the document while open.
+	if err := page.SetViewportSize(390, 600); err != nil {
+		t.Fatalf("set a 390x600 viewport: %v", err)
+	}
+	if err := expect.Locator(navToggle).ToBeVisible(); err != nil {
+		t.Fatalf("#nav-toggle at 390x600: %v", err)
+	}
+	if err := expect.Locator(sidebar).ToBeHidden(); err != nil {
+		t.Fatalf("#dashboard-sidebar at 390x600: %v", err)
+	}
+
+	if err := navToggle.Click(); err != nil {
+		t.Fatalf("open the mobile drawer: %v", err)
+	}
+	if err := expect.Locator(page.Locator("body")).ToContainClass("is-nav-open"); err != nil {
+		t.Fatalf("body.is-nav-open after opening the drawer: %v", err)
+	}
+	if err := expect.Locator(navToggle).ToHaveAttribute("aria-expanded", "true"); err != nil {
+		t.Fatalf("#nav-toggle aria-expanded while open: %v", err)
+	}
+	if err := expect.Locator(sidebar).ToBeVisible(); err != nil {
+		t.Fatalf("#dashboard-sidebar while open: %v", err)
+	}
+	if err := expect.Locator(page.Locator(".nav-filter").First()).ToBeFocused(); err != nil {
+		t.Fatalf("focus after opening the drawer: %v", err)
+	}
+
+	widths, err := page.Evaluate(`() => ({
+		scrollWidth: document.documentElement.scrollWidth,
+		innerWidth: window.innerWidth
+	})`)
+	if err != nil {
+		t.Fatalf("read the horizontal overflow: %v", err)
+	}
+	metrics, ok := widths.(map[string]interface{})
+	if !ok {
+		t.Fatalf("overflow probe returned %T, want an object", widths)
+	}
+	scrollWidth, ok := intValue(metrics["scrollWidth"])
+	if !ok {
+		t.Fatalf("document scrollWidth = %v, want a number", metrics["scrollWidth"])
+	}
+	innerWidth, ok := intValue(metrics["innerWidth"])
+	if !ok {
+		t.Fatalf("window.innerWidth = %v, want a number", metrics["innerWidth"])
+	}
+	if scrollWidth > innerWidth+1 {
+		t.Fatalf("document scrollWidth %d > innerWidth %d while the drawer is open", scrollWidth, innerWidth)
+	}
+
+	// Escape closes the drawer and hands focus back to the hamburger.
+	if err := page.Keyboard().Press("Escape"); err != nil {
+		t.Fatalf("press Escape in the drawer: %v", err)
+	}
+	if err := expect.Locator(page.Locator("body")).Not().ToContainClass("is-nav-open"); err != nil {
+		t.Fatalf("body.is-nav-open after Escape: %v", err)
+	}
+	if err := expect.Locator(sidebar).ToBeHidden(); err != nil {
+		t.Fatalf("#dashboard-sidebar after Escape: %v", err)
+	}
+	if err := expect.Locator(navToggle).ToHaveAttribute("aria-expanded", "false"); err != nil {
+		t.Fatalf("#nav-toggle aria-expanded after Escape: %v", err)
+	}
+	if err := expect.Locator(navToggle).ToBeFocused(); err != nil {
+		t.Fatalf("focus after Escape: %v", err)
+	}
+
+	openDrawer := func() {
+		t.Helper()
+		if err := navToggle.Click(); err != nil {
+			t.Fatalf("open the mobile drawer: %v", err)
+		}
+		if err := expect.Locator(sidebar).ToBeVisible(); err != nil {
+			t.Fatalf("#dashboard-sidebar after reopening: %v", err)
+		}
+	}
+
+	openDrawer()
+	if err := page.Locator("#nav-close").Click(); err != nil {
+		t.Fatalf("click #nav-close: %v", err)
+	}
+	if err := expect.Locator(page.Locator("body")).Not().ToContainClass("is-nav-open"); err != nil {
+		t.Fatalf("body.is-nav-open after #nav-close: %v", err)
+	}
+	if err := expect.Locator(sidebar).ToBeHidden(); err != nil {
+		t.Fatalf("#dashboard-sidebar after #nav-close: %v", err)
+	}
+	if err := expect.Locator(navToggle).ToHaveAttribute("aria-expanded", "false"); err != nil {
+		t.Fatalf("#nav-toggle aria-expanded after #nav-close: %v", err)
+	}
+
+	// The drawer is at most 280px wide and the backdrop fills the rest, so a
+	// click near the right edge is a backdrop click, not a rail click.
+	openDrawer()
+	if err := page.Mouse().Click(370, 300); err != nil {
+		t.Fatalf("click the drawer backdrop: %v", err)
+	}
+	if err := expect.Locator(page.Locator("body")).Not().ToContainClass("is-nav-open"); err != nil {
+		t.Fatalf("body.is-nav-open after clicking the backdrop: %v", err)
+	}
+	if err := expect.Locator(sidebar).ToBeHidden(); err != nil {
+		t.Fatalf("#dashboard-sidebar after clicking the backdrop: %v", err)
+	}
+	if err := expect.Locator(navToggle).ToHaveAttribute("aria-expanded", "false"); err != nil {
+		t.Fatalf("#nav-toggle aria-expanded after clicking the backdrop: %v", err)
+	}
+}
+
+// TestCategoryFavoriteRecents covers the rail's derived category list, the
+// favourite filter, and the recent strip across a real proxy round trip.
+func TestCategoryFavoriteRecents(t *testing.T) {
+	fb, _ := newStubs(t)
+	srv := startDoorwardWithSeed(t, []seedService{
+		{Name: "Router Admin", URL: "http://10.28.95.1", Icon: "fa-solid fa-wifi"},
+		{Name: "Media Server", URL: "/media/", Icon: "fa-solid fa-film", Category: "Media"},
+		{
+			Name:     "File Browser",
+			URL:      "/filebrowser",
+			Icon:     "fa-solid fa-folder",
+			Favorite: true,
+			Proxy:    "/filebrowser",
+			Target:   fb.URL(),
+		},
+	})
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	visible := page.Locator(".tile:not([hidden])")
+	media := page.Locator(`.nav-category[data-category="Media"]`)
+	if err := media.Click(); err != nil {
+		t.Fatalf("click the Media category: %v", err)
+	}
+	if err := expect.Locator(visible).ToHaveCount(1); err != nil {
+		t.Fatalf("visible tiles in the Media category: %v", err)
+	}
+	if err := expect.Locator(visible).ToHaveAttribute("data-name", "Media Server"); err != nil {
+		t.Fatalf("visible tile in the Media category: %v", err)
+	}
+	if err := expect.Locator(media).ToHaveAttribute("aria-current", "page"); err != nil {
+		t.Fatalf("Media category aria-current: %v", err)
+	}
+
+	if err := page.Locator(`.nav-filter[data-filter="favorite"]`).Click(); err != nil {
+		t.Fatalf("click Favourites: %v", err)
+	}
+	if err := expect.Locator(visible).ToHaveCount(1); err != nil {
+		t.Fatalf("visible tiles in Favourites: %v", err)
+	}
+	if err := expect.Locator(visible).ToHaveAttribute("data-name", "File Browser"); err != nil {
+		t.Fatalf("visible tile in Favourites: %v", err)
+	}
+
+	if err := page.Locator(`.nav-filter[data-filter="all"]`).Click(); err != nil {
+		t.Fatalf("click All services: %v", err)
+	}
+	if err := expect.Locator(visible).ToHaveCount(3); err != nil {
+		t.Fatalf("visible tiles after All services: %v", err)
+	}
+
+	// Editing the Media tile round-trips the two metadata fields through the
+	// API and into the persisted list.
+	tile := page.Locator(`.tile[data-name="Media Server"]`)
+	if err := page.Locator("#edit-toggle").Click(); err != nil {
+		t.Fatalf("click Edit before editing Media Server: %v", err)
+	}
+	if err := tile.Locator(`button[data-action="edit"]`).Click(); err != nil {
+		t.Fatalf("click edit on Media Server: %v", err)
+	}
+	save := page.Locator("#service-save")
+	waitFor(t, "the Media Server editor to load its current values", func() bool {
+		enabled, err := save.IsEnabled()
+		return err == nil && enabled
+	})
+	if err := page.Locator("#service-category").Fill("Work"); err != nil {
+		t.Fatalf("fill #service-category: %v", err)
+	}
+	if err := page.Locator("#service-favorite").Check(); err != nil {
+		t.Fatalf("check #service-favorite: %v", err)
+	}
+
+	// A marker set before the save vanishes with the old JS realm, so waiting
+	// for it to disappear proves the PUT reached disk before the assertions.
+	if _, err := page.Evaluate(`() => { window.__doorwardBeforeCategorySave = true; }`); err != nil {
+		t.Fatalf("mark the page before save: %v", err)
+	}
+	if err := save.Click(); err != nil {
+		t.Fatalf("click save on Media Server: %v", err)
+	}
+	if _, err := page.WaitForFunction("() => window.__doorwardBeforeCategorySave === undefined", nil); err != nil {
+		t.Fatalf("wait for the dashboard reload after save: %v", err)
+	}
+
+	tile = page.Locator(`.tile[data-name="Media Server"]`)
+	if err := expect.Locator(tile).ToHaveAttribute("data-category", "Work"); err != nil {
+		t.Fatalf("Media Server data-category after save: %v", err)
+	}
+	if err := expect.Locator(tile).ToHaveAttribute("data-favorite", "true"); err != nil {
+		t.Fatalf("Media Server data-favorite after save: %v", err)
+	}
+	if err := expect.Locator(tile.Locator(".tile-category")).ToHaveText("Work"); err != nil {
+		t.Fatalf("Media Server .tile-category: %v", err)
+	}
+	if err := expect.Locator(tile.Locator(".tile-favorite")).ToHaveCount(1); err != nil {
+		t.Fatalf("Media Server .tile-favorite count: %v", err)
+	}
+
+	path := servicesFile(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s after save: %v", path, err)
+	}
+	for _, want := range []string{`"category": "Work"`, `"favorite": true`} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("%s after save = %s, want it to contain %s", path, data, want)
+		}
+	}
+
+	// A tile click records a recent visit without preventing navigation.
+	if err := page.Locator(`a.btn[href="/filebrowser"]`).Click(); err != nil {
+		t.Fatalf("click File Browser: %v", err)
+	}
+	if err := expect.Page(page).ToHaveURL(srv.base + "/filebrowser/"); err != nil {
+		t.Fatalf("URL after clicking File Browser: %v", err)
+	}
+	if _, err := page.GoBack(); err != nil {
+		t.Fatalf("go back to the dashboard: %v", err)
+	}
+	if err := expect.Page(page).ToHaveURL(srv.base + "/"); err != nil {
+		t.Fatalf("URL after going back: %v", err)
+	}
+	if err := expect.Locator(page.Locator("#recent-strip")).ToBeVisible(); err != nil {
+		t.Fatalf("#recent-strip after visiting File Browser: %v", err)
+	}
+	value, err := page.Evaluate(`() => document.querySelectorAll("#recent-links a.recent-link").length`)
+	if err != nil {
+		t.Fatalf("count the recent links: %v", err)
+	}
+	if count, ok := intValue(value); !ok || count < 1 {
+		t.Fatalf("recent links = %v, want at least one", value)
+	}
+
+	if err := page.Locator(`.nav-filter[data-filter="recent"]`).Click(); err != nil {
+		t.Fatalf("click Recent: %v", err)
+	}
+	if err := expect.Locator(visible).ToHaveCount(1); err != nil {
+		t.Fatalf("visible tiles in Recent: %v", err)
+	}
+	if err := expect.Locator(visible).ToHaveAttribute("data-name", "File Browser"); err != nil {
+		t.Fatalf("visible tile in Recent: %v", err)
+	}
+
+	if err := page.Locator("#recent-links a.recent-link").First().Click(); err != nil {
+		t.Fatalf("click the File Browser recent chip: %v", err)
+	}
+	if err := expect.Page(page).ToHaveURL(srv.base + "/filebrowser/"); err != nil {
+		t.Fatalf("URL after clicking the recent chip: %v", err)
+	}
+	if err := expect.Locator(page.Locator("body")).ToContainText("STUB-FILEBROWSER"); err != nil {
+		t.Fatalf("body after clicking the recent chip: %v", err)
+	}
+}
+
+// TestDensityAndShortcuts covers the density toggle's persistence and the
+// global ? and e keyboard shortcuts.
+func TestDensityAndShortcuts(t *testing.T) {
+	fb, ascii := newStubs(t)
+	srv := startDoorward(t, fb, ascii)
+	page := newPage(t, srv.base)
+	expect := newExpect()
+
+	if _, err := page.Goto("/"); err != nil {
+		t.Fatalf("goto /: %v", err)
+	}
+
+	density := page.Locator("#density-toggle")
+	if err := density.Click(); err != nil {
+		t.Fatalf("click #density-toggle: %v", err)
+	}
+	if err := expect.Locator(page.Locator("body")).ToContainClass("is-compact"); err != nil {
+		t.Fatalf("body.is-compact after the density toggle: %v", err)
+	}
+	if err := expect.Locator(density).ToHaveAttribute("aria-pressed", "true"); err != nil {
+		t.Fatalf("#density-toggle aria-pressed: %v", err)
+	}
+	if err := expect.Locator(page.Locator(".density-label")).ToHaveText("Comfortable"); err != nil {
+		t.Fatalf(".density-label after the density toggle: %v", err)
+	}
+
+	// The choice lives in localStorage, so a reload must keep it.
+	if _, err := page.Reload(); err != nil {
+		t.Fatalf("reload with compact density: %v", err)
+	}
+	if err := expect.Locator(page.Locator("body")).ToContainClass("is-compact"); err != nil {
+		t.Fatalf("body.is-compact after reload: %v", err)
+	}
+	if err := expect.Locator(density).ToHaveAttribute("aria-pressed", "true"); err != nil {
+		t.Fatalf("#density-toggle aria-pressed after reload: %v", err)
+	}
+	if err := expect.Locator(page.Locator(".density-label")).ToHaveText("Comfortable"); err != nil {
+		t.Fatalf(".density-label after reload: %v", err)
+	}
+
+	shortcuts := page.Locator("#shortcuts-dialog")
+	if err := page.Keyboard().Press("?"); err != nil {
+		t.Fatalf("press ?: %v", err)
+	}
+	if err := expect.Locator(shortcuts).ToBeVisible(); err != nil {
+		t.Fatalf("#shortcuts-dialog after ?: %v", err)
+	}
+	if err := page.Locator("#shortcuts-close").Click(); err != nil {
+		t.Fatalf("close #shortcuts-dialog: %v", err)
+	}
+	if err := expect.Locator(shortcuts).ToBeHidden(); err != nil {
+		t.Fatalf("#shortcuts-dialog after Close: %v", err)
+	}
+
+	toggle := page.Locator("#edit-toggle")
+	if err := page.Keyboard().Press("e"); err != nil {
+		t.Fatalf("press e: %v", err)
+	}
+	if err := expect.Locator(toggle).ToHaveText("Done"); err != nil {
+		t.Fatalf("#edit-toggle after the first e: %v", err)
+	}
+	if err := page.Keyboard().Press("e"); err != nil {
+		t.Fatalf("press e again: %v", err)
+	}
+	if err := expect.Locator(toggle).ToHaveText("Edit"); err != nil {
+		t.Fatalf("#edit-toggle after the second e: %v", err)
 	}
 }
 

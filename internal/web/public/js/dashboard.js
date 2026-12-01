@@ -26,6 +26,8 @@
             url: tile.dataset.link || "",
             icon: tile.dataset.iconClass || "",
             accent: tile.dataset.accent || "",
+            category: tile.dataset.category || "",
+            favorite: tile.dataset.favorite === "true",
             proxy: tile.dataset.proxy || "",
             target: tile.dataset.target || "",
             redirect: tile.dataset.redirect === "true"
@@ -47,6 +49,8 @@
             a.url === b.url &&
             a.icon === b.icon &&
             (a.accent || "") === (b.accent || "") &&
+            (a.category || "") === (b.category || "") &&
+            Boolean(a.favorite) === Boolean(b.favorite) &&
             (a.proxy || "") === (b.proxy || "") &&
             (a.target || "") === (b.target || "") &&
             Boolean(a.redirect) === Boolean(b.redirect);
@@ -205,6 +209,9 @@
         var title = document.getElementById("editor-title");
         var nameInput = document.getElementById("service-name");
         var urlInput = document.getElementById("service-url");
+        var categoryInput = document.getElementById("service-category");
+        var favoriteInput = document.getElementById("service-favorite");
+        var categoryOptions = document.getElementById("category-options");
         var iconInput = document.getElementById("service-icon");
         var accentInput = document.getElementById("service-accent");
         var proxyInput = document.getElementById("service-proxy");
@@ -226,6 +233,19 @@
         var filterStatus = document.getElementById("filter-status");
         var filterEmpty = document.getElementById("filter-empty");
         var reorderStatus = document.getElementById("reorder-status");
+        var navToggle = document.getElementById("nav-toggle");
+        var sidebar = document.getElementById("dashboard-sidebar");
+        var navClose = document.getElementById("nav-close");
+        var navBackdrop = document.getElementById("nav-backdrop");
+        var categoryList = document.getElementById("category-list");
+        var categoryHeading = document.getElementById("category-heading");
+        var densityToggle = document.getElementById("density-toggle");
+        var clock = document.getElementById("clock");
+        var shortcutsHelp = document.getElementById("shortcuts-help");
+        var shortcutsDialog = document.getElementById("shortcuts-dialog");
+        var shortcutsClose = document.getElementById("shortcuts-close");
+        var recentStrip = document.getElementById("recent-strip");
+        var recentLinks = document.getElementById("recent-links");
         // The copy status line is optional: an empty dashboard has no tiles to
         // copy, so it may be absent.
         var copyStatus = document.getElementById("copy-status");
@@ -238,6 +258,7 @@
 
         // The script may be loaded on pages without the dashboard or editor.
         if (!grid || !dialog || !form || !title || !nameInput || !urlInput ||
+            !categoryInput || !favoriteInput || !categoryOptions ||
             !iconInput || !accentInput || !proxyInput || !targetInput || !redirectInput || !preview || !iconChoose ||
             !iconName || !iconPicker || !iconSearch || !iconList || !iconEmpty ||
             !statusLine || !saveButton || !cancelButton || !addButton || !editToggle ||
@@ -324,6 +345,373 @@
             ready: false,     // false while an edit is still loading its values
             busy: false       // a fetch or PUT is in flight
         };
+
+        // The nav filter and the text query are deliberately separate: the
+        // query refines whichever view (all, recent, favourites, category) is
+        // active. Sync both into applyFilter instead of rewriting the input.
+        var activeFilter = { type: "all", value: "" };
+        var navOpen = false;
+        var recentStorageKey = "doorward.recent.v1";
+        var densityStorageKey = "doorward.density";
+        var recentLimit = 6;
+        var mobileNavQuery = typeof window.matchMedia === "function"
+            ? window.matchMedia("(max-width: 900px)")
+            : null;
+
+        function anyDialogOpen() {
+            return Boolean((dialog && dialog.open) ||
+                (confirmDialog && confirmDialog.open) ||
+                (shortcutsDialog && shortcutsDialog.open));
+        }
+
+        function readStorage(key) {
+            try {
+                return window.localStorage.getItem(key);
+            } catch (err) {
+                return null;
+            }
+        }
+
+        function writeStorage(key, value) {
+            try {
+                window.localStorage.setItem(key, value);
+            } catch (err) {
+                // Storage can be disabled; the rest of the dashboard still works.
+            }
+        }
+
+        // Recents are cosmetic and same-origin data. Read defensively so a
+        // malformed or stale storage value can never break the dashboard.
+        function readRecents() {
+            var raw = readStorage(recentStorageKey);
+            if (!raw) {
+                return [];
+            }
+            var parsed;
+            try {
+                parsed = JSON.parse(raw);
+            } catch (err) {
+                return [];
+            }
+            if (!Array.isArray(parsed)) {
+                return [];
+            }
+            var recents = [];
+            var seen = Object.create(null);
+            for (var i = 0; i < parsed.length && recents.length < recentLimit; i++) {
+                var entry = parsed[i];
+                if (!entry || typeof entry !== "object") {
+                    continue;
+                }
+                var url = typeof entry.url === "string" ? entry.url : "";
+                if (!url || seen[url]) {
+                    continue;
+                }
+                seen[url] = true;
+                var name = typeof entry.name === "string" && entry.name ? entry.name : url;
+                recents.push({ name: name, url: url });
+            }
+            return recents;
+        }
+
+        function recentURLs() {
+            var recents = readRecents();
+            var urls = Object.create(null);
+            for (var i = 0; i < recents.length; i++) {
+                urls[recents[i].url] = true;
+            }
+            return urls;
+        }
+
+        function renderRecents(recents) {
+            if (!recentStrip || !recentLinks) {
+                return;
+            }
+            recentLinks.textContent = "";
+            // Recents point at tiles on this page. An empty dashboard must not
+            // surface chips for services that are no longer rendered; the
+            // stored entries stay put so they return with the services.
+            if (!grid.querySelector(".tile")) {
+                recentStrip.hidden = true;
+                return;
+            }
+            if (!recents.length) {
+                recentStrip.hidden = true;
+                return;
+            }
+            for (var i = 0; i < recents.length; i++) {
+                var link = document.createElement("a");
+                link.className = "recent-link";
+                link.href = recents[i].url;
+                link.textContent = recents[i].name;
+                // Keep the raw link for re-recording; the href property resolves
+                // relative URLs against the dashboard.
+                link.dataset.name = recents[i].name;
+                link.dataset.url = recents[i].url;
+                recentLinks.appendChild(link);
+            }
+            recentStrip.hidden = false;
+        }
+
+        function recordRecent(name, url) {
+            url = String(url || "");
+            if (!url) {
+                return;
+            }
+            var recents = readRecents();
+            var next = [{ name: String(name || url), url: url }];
+            for (var i = 0; i < recents.length && next.length < recentLimit; i++) {
+                if (recents[i].url !== url) {
+                    next.push(recents[i]);
+                }
+            }
+            writeStorage(recentStorageKey, JSON.stringify(next));
+            renderRecents(next);
+        }
+
+        function navFilterMatches(button) {
+            var filter = button.dataset.filter || "";
+            if (filter === "all" || filter === "recent" || filter === "favorite") {
+                return activeFilter.type === filter;
+            }
+            if (button.dataset.category !== undefined) {
+                return activeFilter.type === "category" &&
+                    activeFilter.value === button.dataset.category;
+            }
+            return false;
+        }
+
+        function syncNavCurrent() {
+            if (!sidebar) {
+                return;
+            }
+            var filters = sidebar.querySelectorAll(".nav-filter");
+            for (var i = 0; i < filters.length; i++) {
+                if (navFilterMatches(filters[i])) {
+                    filters[i].setAttribute("aria-current", "page");
+                } else {
+                    filters[i].removeAttribute("aria-current");
+                }
+            }
+        }
+
+        function setActiveFilter(type, value) {
+            activeFilter = { type: type, value: value || "" };
+            syncNavCurrent();
+            applyFilter();
+        }
+
+        function tileCategories() {
+            var seen = Object.create(null);
+            var categories = [];
+            var tiles = grid.querySelectorAll(".tile");
+            for (var i = 0; i < tiles.length; i++) {
+                var category = (tiles[i].dataset.category || "").trim();
+                if (!category || seen[category]) {
+                    continue;
+                }
+                seen[category] = true;
+                categories.push(category);
+            }
+            return categories;
+        }
+
+        // Categories are derived from the rendered tiles, so the nav and the
+        // editor datalist can never disagree with the services on this page.
+        function buildCategoryList() {
+            var categories = tileCategories();
+            if (categoryList) {
+                categoryList.textContent = "";
+                for (var i = 0; i < categories.length; i++) {
+                    var button = document.createElement("button");
+                    button.type = "button";
+                    button.className = "nav-filter nav-category";
+                    button.dataset.category = categories[i];
+                    button.textContent = categories[i];
+                    categoryList.appendChild(button);
+                }
+                categoryList.hidden = categories.length === 0;
+            }
+            if (categoryHeading) {
+                categoryHeading.hidden = categories.length === 0;
+            }
+            if (categoryOptions) {
+                categoryOptions.textContent = "";
+                for (var j = 0; j < categories.length; j++) {
+                    var option = document.createElement("option");
+                    option.value = categories[j];
+                    option.textContent = categories[j];
+                    categoryOptions.appendChild(option);
+                }
+            }
+            syncNavCurrent();
+        }
+
+        function navFocusable() {
+            if (!sidebar) {
+                return [];
+            }
+            var nodes = sidebar.querySelectorAll(
+                'a[href], button:not([disabled]), input:not([disabled]), ' +
+                'select:not([disabled]), textarea:not([disabled]), ' +
+                '[tabindex]:not([tabindex="-1"])'
+            );
+            var focusable = [];
+            for (var i = 0; i < nodes.length; i++) {
+                if (nodes[i].hidden || nodes[i].getAttribute("aria-hidden") === "true") {
+                    continue;
+                }
+                focusable.push(nodes[i]);
+            }
+            return focusable;
+        }
+
+        function openNav() {
+            if (navOpen || !sidebar || sidebar.hidden || !navToggle || navToggle.hidden) {
+                return;
+            }
+            navOpen = true;
+            document.body.classList.add("is-nav-open");
+            navToggle.setAttribute("aria-expanded", "true");
+            if (navBackdrop) {
+                navBackdrop.hidden = false;
+            }
+            var focusFirstFilter = function () {
+                if (!navOpen) {
+                    return;
+                }
+                var first = sidebar.querySelector(".nav-filter");
+                if (first) {
+                    first.focus();
+                } else if (navClose) {
+                    navClose.focus();
+                }
+            };
+            // The drawer transitions visibility, so wait for the next frame to
+            // apply body.is-nav-open before moving focus. The second frame
+            // lets the browser recalculate visibility before focus is called;
+            // a fast close is caught by the navOpen check inside the callback.
+            if (typeof window.requestAnimationFrame === "function") {
+                window.requestAnimationFrame(function () {
+                    window.requestAnimationFrame(focusFirstFilter);
+                });
+            } else {
+                window.setTimeout(focusFirstFilter, 0);
+            }
+        }
+
+        function closeNav(restoreFocus) {
+            if (!navOpen) {
+                return;
+            }
+            navOpen = false;
+            document.body.classList.remove("is-nav-open");
+            if (navToggle) {
+                navToggle.setAttribute("aria-expanded", "false");
+            }
+            if (navBackdrop) {
+                navBackdrop.hidden = true;
+            }
+            if (restoreFocus && navToggle && !navToggle.hidden) {
+                navToggle.focus();
+            }
+        }
+
+        function trapNavFocus(event) {
+            if (!navOpen || anyDialogOpen()) {
+                return;
+            }
+            if (event.key === "Escape") {
+                event.preventDefault();
+                closeNav(true);
+                return;
+            }
+            if (event.key !== "Tab") {
+                return;
+            }
+            var focusable = navFocusable();
+            if (!focusable.length) {
+                event.preventDefault();
+                return;
+            }
+            var first = focusable[0];
+            var last = focusable[focusable.length - 1];
+            var active = document.activeElement;
+            if (event.shiftKey) {
+                if (active === first || !sidebar.contains(active)) {
+                    event.preventDefault();
+                    last.focus();
+                }
+            } else if (active === last || !sidebar.contains(active)) {
+                event.preventDefault();
+                first.focus();
+            }
+        }
+
+        function applyDensity(compact) {
+            document.body.classList.toggle("is-compact", compact);
+            if (!densityToggle) {
+                return;
+            }
+            densityToggle.setAttribute("aria-pressed", compact ? "true" : "false");
+            var label = densityToggle.querySelector(".density-label");
+            if (label) {
+                label.textContent = compact ? "Comfortable" : "Compact";
+            }
+        }
+
+        var clockFormatter = null;
+        if (clock && typeof Intl === "object" && typeof Intl.DateTimeFormat === "function") {
+            try {
+                clockFormatter = new Intl.DateTimeFormat(undefined, {
+                    weekday: "short",
+                    day: "numeric",
+                    month: "short",
+                    hour: "2-digit",
+                    minute: "2-digit"
+                });
+            } catch (err) {
+                clockFormatter = null;
+            }
+        }
+
+        function updateClock() {
+            if (!clock) {
+                return;
+            }
+            if (clockFormatter) {
+                clock.textContent = clockFormatter.format(new Date());
+            } else {
+                clock.textContent = new Date().toLocaleString();
+            }
+        }
+
+        function openShortcuts() {
+            if (!shortcutsDialog) {
+                return;
+            }
+            // A dialog in the top layer cannot share the drawer's focus trap.
+            closeNav(true);
+            if (typeof shortcutsDialog.showModal === "function") {
+                if (!shortcutsDialog.open) {
+                    shortcutsDialog.showModal();
+                }
+            } else {
+                shortcutsDialog.setAttribute("open", "");
+            }
+            syncDialogViewport();
+        }
+
+        function closeShortcuts() {
+            if (!shortcutsDialog) {
+                return;
+            }
+            if (typeof shortcutsDialog.close === "function") {
+                shortcutsDialog.close();
+            } else {
+                shortcutsDialog.removeAttribute("open");
+            }
+        }
 
         var reorder = {
             tile: null,           // tile under an active pointer drag
@@ -559,11 +947,12 @@
         }
 
         function applyFilter() {
-            if (!filterInput) {
+            if (!filterInput || !filterStatus || !filterEmpty) {
                 return;
             }
             var query = filterInput.value.trim();
             var terms = query ? query.toLowerCase().split(/\s+/) : [];
+            var recentMatches = activeFilter.type === "recent" ? recentURLs() : null;
             var tiles = grid.querySelectorAll(".tile");
             var matches = 0;
 
@@ -579,17 +968,29 @@
                         break;
                     }
                 }
+                if (visible) {
+                    if (activeFilter.type === "recent") {
+                        visible = Boolean(recentMatches[tile.dataset.link || ""]);
+                    } else if (activeFilter.type === "favorite") {
+                        visible = tile.dataset.favorite === "true";
+                    } else if (activeFilter.type === "category") {
+                        visible = (tile.dataset.category || "").trim() === activeFilter.value;
+                    }
+                }
                 tile.hidden = !visible;
                 if (visible) {
                     matches++;
                 }
             }
 
-            filterStatus.textContent = terms.length
+            var filtering = terms.length > 0 || activeFilter.type !== "all";
+            filterStatus.textContent = filtering
                 ? matches + " of " + tiles.length + " services"
                 : "";
-            if (terms.length && matches === 0) {
-                filterEmpty.textContent = 'No services match "' + query + '".';
+            if (filtering && matches === 0) {
+                filterEmpty.textContent = terms.length
+                    ? 'No services match "' + query + '".'
+                    : "No services in this view.";
                 filterEmpty.hidden = false;
             } else {
                 filterEmpty.textContent = "";
@@ -598,14 +999,22 @@
         }
 
         // A filtered grid hides tiles, which would make a drag's insertion
-        // point ambiguous. Clearing also keeps every tile available as a drop
-        // target before the move starts.
+        // point ambiguous. Clearing both the query and the nav filter keeps
+        // every tile available as a drop target before the move starts.
         function clearServiceFilter() {
-            if (!filterInput || !filterInput.value) {
-                return;
+            var changed = false;
+            if (filterInput && filterInput.value) {
+                filterInput.value = "";
+                changed = true;
             }
-            filterInput.value = "";
-            applyFilter();
+            if (activeFilter.type !== "all" || activeFilter.value) {
+                activeFilter = { type: "all", value: "" };
+                syncNavCurrent();
+                changed = true;
+            }
+            if (changed) {
+                applyFilter();
+            }
         }
 
         function tilesInGrid() {
@@ -696,6 +1105,8 @@
             ghost.removeAttribute("data-link");
             ghost.removeAttribute("data-icon-class");
             ghost.removeAttribute("data-accent");
+            ghost.removeAttribute("data-category");
+            ghost.removeAttribute("data-favorite");
             ghost.removeAttribute("data-proxy");
             ghost.removeAttribute("data-target");
             ghost.removeAttribute("data-redirect");
@@ -995,6 +1406,8 @@
             var values = {
                 name: nameInput.value.trim(),
                 url: urlInput.value.trim(),
+                category: categoryInput.value.trim(),
+                favorite: favoriteInput.checked,
                 icon: iconInput.value.trim(),
                 accent: accentInput.value.trim() || defaultAccent,
                 proxy: proxyInput.value.trim(),
@@ -1015,6 +1428,14 @@
             var accent = String(values.accent || "").toLowerCase();
             if (accent && accent !== defaultAccent) {
                 service.accent = accent;
+            }
+            // Optional metadata is omitted when unset so existing service
+            // records stay as small as they were before these fields existed.
+            if (values.category) {
+                service.category = values.category;
+            }
+            if (values.favorite) {
+                service.favorite = true;
             }
             // The API rejects one proxy field without the other, and empty keys
             // should be omitted from the persisted list.
@@ -1037,6 +1458,8 @@
             title.textContent = mode === "add" ? "Add service" : "Edit service";
             nameInput.value = (service && service.name) || "";
             urlInput.value = (service && service.url) || "";
+            categoryInput.value = (service && service.category) || "";
+            favoriteInput.checked = Boolean(service && service.favorite);
             iconInput.value = (service && service.icon) || "";
             accentInput.value = (service && service.accent) || defaultAccent;
             proxyInput.value = (service && service.proxy) || "";
@@ -1077,6 +1500,8 @@
             preview.className = "editor-preview-icon";
             preview.style.color = "";
             accentInput.value = defaultAccent;
+            categoryInput.value = "";
+            favoriteInput.checked = false;
             iconName.textContent = "Choose an icon";
             addButton.disabled = false;
             iconChoose.disabled = false;
@@ -1103,6 +1528,8 @@
                 state.editTarget = service;
                 nameInput.value = service.name || "";
                 urlInput.value = service.url || "";
+                categoryInput.value = service.category || "";
+                favoriteInput.checked = Boolean(service.favorite);
                 iconInput.value = service.icon || "";
                 accentInput.value = service.accent || defaultAccent;
                 proxyInput.value = service.proxy || "";
@@ -1377,6 +1804,125 @@
 
         confirmDialog.addEventListener("close", resetConfirmDialog);
 
+        if (sidebar) {
+            sidebar.addEventListener("click", function (event) {
+                var button = event.target && event.target.closest
+                    ? event.target.closest(".nav-filter")
+                    : null;
+                if (!button || !sidebar.contains(button)) {
+                    return;
+                }
+                var filter = button.dataset.filter || "";
+                if (filter === "all" || filter === "recent" || filter === "favorite") {
+                    setActiveFilter(filter, "");
+                } else if (button.dataset.category) {
+                    setActiveFilter("category", button.dataset.category);
+                } else {
+                    return;
+                }
+                closeNav(true);
+            });
+        }
+
+        if (navToggle) {
+            navToggle.addEventListener("click", function () {
+                if (navOpen) {
+                    closeNav(true);
+                } else {
+                    openNav();
+                }
+            });
+        }
+        if (navClose) {
+            navClose.addEventListener("click", function () {
+                closeNav(true);
+            });
+        }
+        if (navBackdrop) {
+            navBackdrop.addEventListener("click", function () {
+                closeNav(true);
+            });
+        }
+        document.addEventListener("keydown", trapNavFocus);
+        if (mobileNavQuery) {
+            var onNavBreakpointChange = function (event) {
+                if (!event.matches) {
+                    closeNav(false);
+                }
+            };
+            if (typeof mobileNavQuery.addEventListener === "function") {
+                mobileNavQuery.addEventListener("change", onNavBreakpointChange);
+            } else if (typeof mobileNavQuery.addListener === "function") {
+                mobileNavQuery.addListener(onNavBreakpointChange);
+            }
+        }
+
+        // A tile click is also a recent visit. Recording must not prevent the
+        // link's own navigation, so this listener never calls preventDefault.
+        grid.addEventListener("click", function (event) {
+            var link = event.target && event.target.closest
+                ? event.target.closest("a.btn")
+                : null;
+            if (!link || !grid.contains(link)) {
+                return;
+            }
+            var tile = link.closest(".tile");
+            if (!tile) {
+                return;
+            }
+            recordRecent(tile.dataset.name || link.textContent,
+                tile.dataset.link || link.getAttribute("href") || "");
+        });
+
+        if (recentLinks) {
+            recentLinks.addEventListener("click", function (event) {
+                var link = event.target && event.target.closest
+                    ? event.target.closest("a.recent-link")
+                    : null;
+                if (!link || !recentLinks.contains(link)) {
+                    return;
+                }
+                recordRecent(link.dataset.name || link.textContent,
+                    link.dataset.url || link.getAttribute("href") || "");
+            });
+        }
+
+        if (densityToggle) {
+            densityToggle.addEventListener("click", function () {
+                var compact = !document.body.classList.contains("is-compact");
+                applyDensity(compact);
+                writeStorage(densityStorageKey, compact ? "compact" : "comfortable");
+            });
+            applyDensity(readStorage(densityStorageKey) === "compact");
+        }
+
+        if (shortcutsHelp) {
+            shortcutsHelp.addEventListener("click", openShortcuts);
+        }
+        if (shortcutsClose) {
+            shortcutsClose.addEventListener("click", closeShortcuts);
+        }
+
+        // Global letter shortcuts stay out of text fields and modal dialogs so
+        // they never steal a keystroke from the editor or its icon search.
+        document.addEventListener("keydown", function (event) {
+            if (event.defaultPrevented || event.repeat ||
+                event.ctrlKey || event.metaKey || event.altKey) {
+                return;
+            }
+            if (isEditableTarget(event.target) || anyDialogOpen()) {
+                return;
+            }
+            if (event.key === "?") {
+                event.preventDefault();
+                openShortcuts();
+            } else if (event.key === "e" || event.key === "E") {
+                event.preventDefault();
+                closeNav(true);
+                setEditing(!state.editing);
+            }
+        });
+
         if (filterInput) {
             filterInput.addEventListener("input", applyFilter);
             filterInput.addEventListener("keydown", function (event) {
@@ -1397,18 +1943,20 @@
             document.addEventListener("keydown", function (event) {
                 if (event.defaultPrevented || event.key !== "/" ||
                     event.ctrlKey || event.metaKey || event.altKey ||
-                    dialog.open || confirmDialog.open) {
+                    anyDialogOpen()) {
                     return;
                 }
                 if (isEditableTarget(event.target)) {
                     return;
                 }
                 event.preventDefault();
+                closeNav(false);
                 filterInput.focus();
             });
         }
 
         buildIconPicker();
+        buildCategoryList();
 
         iconChoose.addEventListener("click", function () {
             if (state.busy) {
@@ -1532,6 +2080,15 @@
         if (window.visualViewport) {
             window.visualViewport.addEventListener("resize", syncDialogViewport);
             window.visualViewport.addEventListener("scroll", syncDialogViewport);
+        }
+
+        renderRecents(readRecents());
+        if (clock) {
+            updateClock();
+            setInterval(updateClock, 30000);
+        }
+        if (filterInput) {
+            applyFilter();
         }
 
         refreshHealth();

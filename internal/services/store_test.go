@@ -23,7 +23,7 @@ func TestLoadFile(t *testing.T) {
 	t.Run("valid list", func(t *testing.T) {
 		path := write(t, "valid.json", `[
 			{"name": "Router", "url": "http://10.0.0.1", "icon": "fa-solid fa-wifi"},
-			{"name": "Docs", "url": "https://example.test/docs", "icon": "fa-solid fa-book"},
+			{"name": "Docs", "url": "https://example.test/docs", "icon": "fa-solid fa-book", "category": "Reference", "favorite": true},
 			{"name": "ASCII Studio", "url": "/ascii/", "icon": "fa-solid fa-font", "proxy": "/ascii", "target": "http://127.0.0.1:2710", "redirect": true},
 			{"name": "Media", "url": "/media/", "icon": "fa-solid fa-photo-film", "accent": "#ff8800"}
 		]`)
@@ -34,14 +34,15 @@ func TestLoadFile(t *testing.T) {
 		}
 		want := []Service{
 			{Name: "Router", URL: "http://10.0.0.1", Icon: "fa-solid fa-wifi"},
-			{Name: "Docs", URL: "https://example.test/docs", Icon: "fa-solid fa-book"},
+			{Name: "Docs", URL: "https://example.test/docs", Icon: "fa-solid fa-book", Category: "Reference", Favorite: true},
 			{Name: "ASCII Studio", URL: "/ascii/", Icon: "fa-solid fa-font", Proxy: "/ascii", Target: "http://127.0.0.1:2710", Redirect: true},
 			{Name: "Media", URL: "/media/", Icon: "fa-solid fa-photo-film", Accent: "#ff8800"},
 		}
 		if len(list) != len(want) {
 			t.Fatalf("len(list) = %d, want %d", len(list), len(want))
 		}
-		// Full struct equality also proves redirect and accent survive the JSON round trip.
+		// Full struct equality also proves redirect, accent, category and favorite
+		// survive the JSON round trip.
 		for i := range want {
 			if list[i] != want[i] {
 				t.Errorf("list[%d] = %+v, want %+v", i, list[i], want[i])
@@ -49,6 +50,13 @@ func TestLoadFile(t *testing.T) {
 		}
 		if !list[2].Redirect {
 			t.Error("redirect did not round-trip")
+		}
+		if list[1].Category != "Reference" || !list[1].Favorite {
+			t.Errorf("list[1] = %+v, want category Reference and favorite true", list[1])
+		}
+		// A service without a category keeps it empty and stays a non-favorite.
+		if list[0].Category != "" || list[0].Favorite {
+			t.Errorf("list[0] = %+v, want an empty category and favorite false", list[0])
 		}
 	})
 
@@ -91,12 +99,42 @@ func TestLoadFile(t *testing.T) {
 			"redirect without proxy": `[{"name": "A", "url": "/a", "icon": "i", "redirect": true}]`,
 			"accent not a colour":    `[{"name": "A", "url": "/a", "icon": "i", "accent": "teal"}]`,
 			"accent too short":       `[{"name": "A", "url": "/a", "icon": "i", "accent": "#12345"}]`,
+			"category padded":        `[{"name": "A", "url": "/a", "icon": "i", "category": " Network "}]`,
+			"category over 40 runes": `[{"name": "A", "url": "/a", "icon": "i", "category": "` + strings.Repeat("a", 41) + `"}]`,
 		} {
 			t.Run(name, func(t *testing.T) {
 				if _, err := LoadFile(write(t, "bad.json", content)); err == nil {
 					t.Fatal("LoadFile accepted invalid contents")
 				}
 			})
+		}
+	})
+
+	t.Run("category error names the field", func(t *testing.T) {
+		_, err := LoadFile(write(t, "category-bad.json", `[{"name": "A", "url": "/a", "icon": "i", "category": " Network "}]`))
+		if err == nil || !strings.Contains(err.Error(), "service 1: category must be 1-40 characters without surrounding whitespace") {
+			t.Fatalf("err = %v, want a category message naming the field", err)
+		}
+	})
+
+	t.Run("category of 40 runes is accepted", func(t *testing.T) {
+		category := strings.Repeat("é", 40)
+		list, err := LoadFile(write(t, "category-max.json", `[{"name":"A","url":"/a","icon":"i","category":"`+category+`"}]`))
+		if err != nil {
+			t.Fatalf("LoadFile rejected a 40-rune category: %v", err)
+		}
+		if got := list[0].Category; got != category {
+			t.Errorf("Category = %q, want %q", got, category)
+		}
+	})
+
+	t.Run("empty category is accepted and stays empty", func(t *testing.T) {
+		list, err := LoadFile(write(t, "category-empty.json", `[{"name":"A","url":"/a","icon":"i","category":""}]`))
+		if err != nil {
+			t.Fatalf("LoadFile rejected an empty category: %v", err)
+		}
+		if got := list[0].Category; got != "" {
+			t.Errorf("Category = %q, want empty", got)
 		}
 	})
 

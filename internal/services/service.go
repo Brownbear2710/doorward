@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"unicode/utf8"
 )
 
 // Service is one dashboard tile; the JSON tags match an optional services.json.
@@ -22,8 +23,13 @@ type Service struct {
 	// Accent is an optional "#rrggbb" tile tint; empty means the dashboard
 	// default white #ffffff.
 	Accent string `json:"accent,omitempty"`
-	Proxy  string `json:"proxy,omitempty"`
-	Target string `json:"target,omitempty"`
+	// Category is an optional free-form grouping label; empty means
+	// uncategorised.
+	Category string `json:"category,omitempty"`
+	// Favorite marks a tile the user pinned as a favourite.
+	Favorite bool   `json:"favorite,omitempty"`
+	Proxy    string `json:"proxy,omitempty"`
+	Target   string `json:"target,omitempty"`
 	// Redirect 301s the bare proxy prefix to prefix + "/" instead of proxying it,
 	// for backends like Vite that only serve the subtree under a trailing slash.
 	Redirect bool `json:"redirect,omitempty"`
@@ -64,6 +70,10 @@ func Validate(services []Service) error {
 		}
 		if service.Accent != "" && !validAccent(service.Accent) {
 			return fmt.Errorf("service %d: accent must be a #rrggbb colour", n)
+		}
+		if service.Category != "" &&
+			(service.Category != strings.TrimSpace(service.Category) || utf8.RuneCountInString(service.Category) > 40) {
+			return fmt.Errorf("service %d: category must be 1-40 characters without surrounding whitespace", n)
 		}
 		// Check this before the empty-pair skip: a redirect with no proxy would
 		// otherwise be accepted and then silently do nothing.

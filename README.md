@@ -17,13 +17,18 @@ neither backend needs a rebuild.
   proxy, including the `101 Switching Protocols` upgrade.
 - **Stdlib only** — no runtime dependencies; the dashboard template, CSS and
   JS are embedded in the executable.
-- **Runtime-editable services** — add, edit, remove, recolour and reorder tiles
-  from the dashboard itself, persisted to `services.json` next to the executable.
-  A tile can also claim a proxy prefix that starts working without a restart.
+- **Runtime-editable services** — add, edit, remove, group, favourite, recolour
+  and reorder tiles from the dashboard itself, persisted to `services.json` next
+  to the executable. A tile can also claim a proxy prefix that starts working
+  without a restart.
 - **Tile health dots** — each tile carries a server-probed dot: green when the
   backend answered, red when the probe failed, and grey until a probe can check
   it (a relative tile with no proxy stays grey). `GET /api/health` refreshes it
   on load, every 30 seconds and when the tab becomes visible.
+- **Full-bleed app shell** — a header with the clock, density toggle and
+  **Edit**, a vertical rail on desktop and an off-canvas drawer at 900px and
+  below, plus recents, category and favourite filters and a `?` shortcuts
+  dialog. The footer keeps the service count and the LAN reminder.
 - **Configurable** — `PORT` in the environment controls the listener; proxy
   targets live in `services.json`.
 - **Small and boring** — request logging, graceful shutdown, and a `502` when a
@@ -220,7 +225,9 @@ no proxy routes.
   {
     "name": "Router Admin",
     "url": "http://10.28.95.1",
-    "icon": "fa-solid fa-wifi"
+    "icon": "fa-solid fa-wifi",
+    "category": "Network",
+    "favorite": true
   },
   {
     "name": "File Browser",
@@ -250,13 +257,22 @@ no proxy routes.
 
 `name` is the tile label, `url` is absolute or root-relative, and `icon` is a
 [Font Awesome](https://fontawesome.com/) class such as `fa-solid fa-folder`. All
-three must be non-blank. The first three entries reproduce the previous
-deployment's tiles and routes; the fourth adds a proxied app on `/demo`.
+three must be non-blank. The first three entries keep the previous
+deployment's URLs and routes; the fourth adds a proxied app on `/demo`.
 
 `accent` is optional: a `#rrggbb` colour (six hex digits, case-insensitive) that
 tints that tile's icon, hover background, Proxied badge and Copy URL hover.
 Leave it out for the default white `#ffffff`. The editor preserves an existing
 accent and writes a custom one; saving the default omits it from the file.
+
+`category` and `favorite` are optional metadata that do not affect routing or
+health. `category` is a string of at most 40 characters with no leading or
+trailing whitespace; the editor trims it, and an empty category is omitted from
+the file. It renders as a small label under the tile name, adds the tile to that
+category in the rail, and becomes a suggestion in the editor. `favorite` is a
+boolean: `true` puts a star on the tile and lists it under **Favourites**, while
+`false` or an unset value is omitted. Existing records without either field keep
+working unchanged.
 
 Icons are served by doorward, not a CDN: `/css/icons.css` and the
 `fa-solid-900.woff2` / `fa-brands-400.woff2` webfonts are embedded in the binary
@@ -347,7 +363,11 @@ shape as `services.json`, validates it, persists it and hot-swaps the routes.
 The response is the saved list as JSON. Each entry may carry the optional
 `redirect` boolean; it is valid only with `proxy` and `target`, and a redirect
 without a proxy is rejected with `400`. The optional `accent` string must be a
-`#rrggbb` colour; any other value is also rejected with `400`.
+`#rrggbb` colour; any other value is also rejected with `400`. The optional
+`category` string is empty or 1-40 characters with no surrounding whitespace,
+and `favorite` is an optional boolean. A category that breaks those rules is
+rejected with `400` naming the field; an empty category and a false favourite
+are accepted and omitted from the saved list.
 
 | Status | Meaning                                                                                       |
 | ------ | --------------------------------------------------------------------------------------------- |
@@ -508,9 +528,11 @@ no fixed ports. They cover:
 - dashboard rendering, content type, tile URLs and icons from a seeded
   `services.json`, the embedded `/css/icons.css` link, and the absence of a CDN
   reference;
-- the filter bar, filter status and no-match hooks, the remove confirmation
-  dialog, and the reorder handles, hint and status hooks on a non-empty
-  dashboard;
+- the app-shell markup: header clock and density toggle, rail, drawer toggle and
+  backdrop, main grid, and footer shortcuts;
+- the filter bar, rail filters and category hooks, filter status and no-match
+  hooks, the remove confirmation dialog, and the reorder handles, hint and
+  status hooks on a non-empty dashboard;
 - dashboard markup for the per-tile accent hooks (`#service-accent`,
   `data-accent`, `--tile-accent`), the Proxied badge and Copy URL, plus the
   accent rules living in `style.css` rather than an inline `<style>` block;
@@ -518,14 +540,18 @@ no fixed ports. They cover:
   preserved, invalid values rejected with a field-naming message, and a
   `PUT /api/services` save that persists the colour and rejects a bad one with
   `400`;
+- `category` and `favorite` parsing and validation: the category/favourite tile
+  hooks, a `PUT /api/services` round trip that persists both fields, a
+  40-character category accepted, and surrounding whitespace or a longer value
+  rejected with a field-naming message and `400`;
 - a `redirect: true` service: the bare prefix returning `301` with the query
   preserved, while its subtree forwards the path and rewrites `Host`;
 - a normal service prefix forwarding the path unchanged, including
   `/filebrowser` and its bare form;
 - `redirect` without `proxy` rejected, and the former reserved prefixes
   `/filebrowser` and `/ascii` accepted as ordinary service prefixes;
-- missing `services.json` rendering the `No services yet` empty state, with no
-  filter bar and no service tiles;
+- missing `services.json` rendering the `No services yet` empty state, with the
+  rail and hamburger hidden, no filter bar and no service tiles;
 - static assets: `style.css` served as CSS, directories returning `404`, and
   path traversal not leaking files;
 - `/electricity` returning `404`;
@@ -541,8 +567,10 @@ no fixed ports. They cover:
 - a `101` WebSocket upgrade through the logging wrapper, using a raw TCP
   handshake;
 - browser tests (in `e2e/`) for view-mode Copy URL, the Proxied badge and the
-  up/down/unknown health dots, and for editing a tile's accent while keeping its
-  `redirect`.
+  up/down/unknown health dots, editing a tile's accent while keeping its
+  `redirect`, the desktop rail and mobile drawer (open, focus, Escape, close
+  button and backdrop), category/favourite/recents, density persistence and the
+  `?` shortcuts dialog.
 
 ### Runtime smoke test (11 checks)
 
@@ -628,7 +656,7 @@ doorward/
 │   │   └── proxy.go        # reverse proxy, Host rewrite, 502 handling
 │   ├── web/
 │   │   ├── assets.go       # go:embed, template, and static file server
-│   │   ├── index.html      # dashboard template (tile grid and editor dialog)
+│   │   ├── index.html      # dashboard shell, tile grid and dialogs
 │   │   └── public/
 │   │       ├── css/        # style.css, icons.css, webfonts, Font Awesome license
 │   │       └── js/         # dashboard editor, icon catalogue and tile controls
@@ -655,6 +683,45 @@ doorward/
 └── ecosystem.config.js     # optional PM2 app (PORT=80)
 ```
 
+## Dashboard
+
+The dashboard is a full-bleed, full-height app shell: a header with the title, a
+local clock, a density toggle and **Edit**; a vertical rail on desktop; the
+scrolling tile grid; and a footer with the service count, the **LAN only** note
+and a **Shortcuts** button. Above 900px the rail is static. At 900px and below
+it becomes an off-canvas drawer opened by the hamburger button.
+
+The drawer closes on Escape, a backdrop click, its close button or any rail
+selection. Opening it moves focus to the first rail item and traps Tab inside;
+closing returns focus to the hamburger. The shell locks document scrolling and
+scrolls only the main pane, so the page never scrolls behind the drawer.
+
+The rail lists **All services** with a count, **Recent**, **Favourites**, and one
+entry per category found in the tile list, in first-seen order. Selecting a rail
+item filters the grid, and the text filter keeps refining that view by tile
+name. While either is active, the status reads `X of N services`; no matches
+show an inline message. Press `/` outside a form field or open dialog to focus
+the filter, and Escape to clear the query or leave the field when it is already
+empty. Reordering clears both filters first so every tile is a valid drop
+target.
+
+**Recent** is local convenience, not part of `services.json`: opening a tile
+records `{name, url}` under `localStorage["doorward.recent.v1"]`, newest first
+and capped at six, and a Recent strip above the grid links to those entries.
+The density toggle writes `compact` or `comfortable` to
+`localStorage["doorward.density"]` and toggles `body.is-compact`, which tightens
+the grid and tiles. The clock is a local `Intl.DateTimeFormat` readout and is
+hidden on narrow screens. The footer's **Shortcuts** button, or the `?` key,
+opens the shortcut dialog: `/` focuses the filter, `?` opens the dialog, `e`
+toggles edit mode, Escape closes the dialog or drawer and clears or leaves the
+filter, and the arrow keys reorder tiles while editing.
+
+The service editor adds **Category** and **Show in Favourites**. A category is
+trimmed on save, must be no longer than 40 characters, and is left out of
+`services.json` when empty; a favourite is stored only when true. A tile with a
+category shows a small label under its name, and a favourite shows a star.
+Neither field changes routing or health.
+
 ## Adding a service
 
 Every service is data, including File Browser and ASCII Studio. The dashboard
@@ -667,8 +734,10 @@ needs no hand-written JSON. With edit mode on, choose **Add service**, type the
 name and URL, and pick an icon from the searchable Font Awesome picker; the full
 class is stored automatically. The **Accent colour** field preloads the tile's
 accent or the default white `#ffffff`; choose another colour to tint that tile,
-and leaving the default keeps `accent` out of the saved file. To proxy a prefix,
-fill in **Prefix** and **Target origin** as well. Tick the **Redirect** box when
+and leaving the default keeps `accent` out of the saved file. Use **Category**
+to group the tile in the rail, up to 40 characters, and tick **Show in
+Favourites** to star it. To proxy a prefix, fill in **Prefix** and **Target
+origin** as well. Tick the **Redirect** box when
 the backend only serves the trailing-slash form, as ASCII Studio does: the bare
 prefix then `301`s to `<prefix>/` with the query preserved, while `<prefix>/`
 proxies. Leave it clear, as File Browser does, to proxy the bare prefix too. The
@@ -690,15 +759,12 @@ red for `down`, or grey for `unknown`; the accessible label ends with `Online`,
 link or the proxy route, and if the API is unreachable the dots keep their last
 state.
 
-Once at least one service exists, a filter box appears above the grid. The
-filter narrows the tiles to matching names on each keystroke; press `/`
-anywhere outside a form field or open dialog to focus it, and press Escape to
-clear the query, or to leave the field when it is already empty. A no-match
-message appears when nothing matches. While edit mode is on, use the edit and
-remove buttons on a tile to change it, then choose **Done** to return to
-view-only. Remove asks for confirmation in a dialog (Cancel / Remove) and only
-deletes the entry, not the backend; save and remove errors appear inline in the
-dialogs instead of a native `alert()`.
+Once at least one service exists, the filter box and the rail's filters are
+available; see [Dashboard](#dashboard) for how they combine. While edit mode is
+on, use the edit and remove buttons on a tile to change it, then choose **Done**
+to return to view-only. Remove asks for confirmation in a dialog (Cancel /
+Remove) and only deletes the entry, not the backend; save and remove errors
+appear inline in the dialogs instead of a native `alert()`.
 
 Each tile also has a drag handle in edit mode. Drag a handle to move its tile,
 or focus the handle and press the arrow keys; an active filter is cleared before

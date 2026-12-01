@@ -129,6 +129,20 @@ func TestDashboard(t *testing.T) {
 		"Dashboard :: Home",
 		"Dashboard",
 		"data:image/svg+xml",
+		`id="app-shell"`,
+		`id="dashboard-sidebar"`,
+		`id="nav-toggle"`,
+		`id="dashboard-footer"`,
+		`id="clock"`,
+		`id="density-toggle"`,
+		`id="recent-strip"`,
+		`id="shortcuts-dialog"`,
+		`id="shortcuts-help"`,
+		`id="service-category"`,
+		`id="service-favorite"`,
+		`id="category-options"`,
+		`class="nav-filter"`,
+		`data-filter="all"`,
 		`href="http://10.28.95.1"`,
 		`href="/filebrowser"`,
 		`href="/ascii/"`,
@@ -350,6 +364,42 @@ func TestDashboardRendersAccentAndBadge(t *testing.T) {
 	}
 }
 
+func TestDashboardRendersCategoryAndFavorite(t *testing.T) {
+	cfg := seedServices(t, []services.Service{{
+		Name: "Shows", URL: "/shows", Icon: "fa-solid fa-tv", Category: "Media", Favorite: true,
+	}})
+	recorder := serve(t, mustServer(t, cfg), http.MethodGet, "/")
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+
+	body := recorder.Body.String()
+	for _, want := range []string{
+		`data-category="Media"`,
+		`data-favorite="true"`,
+		`class="tile-category"`,
+		`class="tile-favorite"`,
+		`>Media</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("dashboard body is missing %q", want)
+		}
+	}
+	// The metadata belongs to the one tile; a duplicate would mean the
+	// template rendered it outside the per-service range.
+	for _, hook := range []string{
+		`data-category="Media"`,
+		`data-favorite="true"`,
+		`class="tile-category"`,
+		`class="tile-favorite"`,
+	} {
+		if got := strings.Count(body, hook); got != 1 {
+			t.Errorf("dashboard body has %d %q hooks, want 1", got, hook)
+		}
+	}
+}
+
 func TestNewWithMissingServicesFileServesEmptyDashboard(t *testing.T) {
 	handler := mustServer(t, config.Config{})
 
@@ -373,6 +423,27 @@ func TestNewWithMissingServicesFileServesEmptyDashboard(t *testing.T) {
 	if !strings.Contains(body, `id="add-service" aria-haspopup="dialog" hidden`) {
 		t.Error("empty dashboard add tile did not start hidden")
 	}
+	// The shell chrome is always rendered, but with no services the sidebar
+	// and its toggle start hidden until there is navigation to show.
+	for _, want := range []string{
+		`id="dashboard-footer"`,
+		`id="clock"`,
+		`id="density-toggle"`,
+		`id="shortcuts-dialog"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("empty dashboard body is missing %q", want)
+		}
+	}
+	if !strings.Contains(body, `id="dashboard-sidebar" aria-label="Service navigation" hidden`) {
+		t.Error("empty dashboard sidebar did not start hidden")
+	}
+	if !strings.Contains(body, `id="nav-toggle" aria-label="Open navigation" aria-controls="dashboard-sidebar" aria-expanded="false" hidden`) {
+		t.Error("empty dashboard navigation toggle did not start hidden")
+	}
+	if !strings.Contains(body, `id="recent-strip" aria-labelledby="recent-title" hidden`) {
+		t.Error("empty dashboard recent strip did not start hidden")
+	}
 	// The filter bar is rendered only when there are services to filter.
 	if strings.Contains(body, `id="service-filter"`) {
 		t.Error("empty dashboard rendered the filter bar")
@@ -384,10 +455,12 @@ func TestNewWithMissingServicesFileServesEmptyDashboard(t *testing.T) {
 			t.Errorf("empty dashboard unexpectedly contains %q", unwanted)
 		}
 	}
-	// The add tile is a button; every service tile is an <a class="btn">. With
-	// no services.json there must be none.
-	if strings.Contains(body, `class="btn"`) {
-		t.Error("empty dashboard rendered a service tile")
+	// The add tile is a button; every service tile is a <div class="tile">
+	// wrapping an <a class="btn">. With no services.json there must be none.
+	for _, unwanted := range []string{`class="btn"`, `class="tile"`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("empty dashboard unexpectedly contains %q", unwanted)
+		}
 	}
 }
 
@@ -496,9 +569,23 @@ func TestStaticCSS(t *testing.T) {
 	if !strings.Contains(body, "background-color: #121212") {
 		t.Errorf("style.css body does not look like the dashboard stylesheet")
 	}
-	// The per-tile accent, Proxied badge and Copy URL control all read from
-	// the same stylesheet, with --tile-accent falling back to the default.
-	for _, want := range []string{"--accent: #ffffff", ".tile-badge", ".tile-copy", "var(--tile-accent)"} {
+	// The per-tile accent, Proxied badge, Copy URL control, shell layout and
+	// category/favourite metadata all read from the same stylesheet, with
+	// --tile-accent falling back to the default.
+	for _, want := range []string{
+		"--accent: #ffffff",
+		".tile-badge",
+		".tile-copy",
+		"var(--tile-accent)",
+		".app-shell",
+		".dashboard-sidebar",
+		".nav-filter",
+		".recent-link",
+		".tile-category",
+		".tile-favorite",
+		".shortcuts-dialog",
+		"@media (max-width: 900px)",
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("style.css is missing %q", want)
 		}
@@ -940,6 +1027,51 @@ func TestServicesAPIPersistsAccent(t *testing.T) {
 	}
 }
 
+func TestServicesAPIPersistsCategoryAndFavorite(t *testing.T) {
+	path := tempServicesPath(t)
+	handler := mustServer(t, config.Config{ServicesPath: path})
+
+	shows := services.Service{
+		Name: "Shows", URL: "https://example.test/shows", Icon: "fa-solid fa-tv",
+		Category: "Media", Favorite: true,
+	}
+	recorder := serveJSON(t, handler, http.MethodPut, "/api/services", mustJSON(t, []services.Service{shows}))
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("PUT /api/services status = %d, want %d; body %q", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	assertServicesEqual(t, decodeServiceList(t, recorder), []services.Service{shows})
+
+	recorder = serve(t, handler, http.MethodGet, "/api/services")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /api/services status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	assertServicesEqual(t, decodeServiceList(t, recorder), []services.Service{shows})
+
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s after PUT: %v", path, err)
+	}
+	for _, want := range []string{`"category": "Media"`, `"favorite": true`} {
+		if !strings.Contains(string(saved), want) {
+			t.Errorf("saved services.json is missing %s:\n%s", want, saved)
+		}
+	}
+
+	page := serve(t, handler, http.MethodGet, "/").Body.String()
+	for _, want := range []string{
+		`data-category="Media"`,
+		`data-favorite="true"`,
+		`class="tile-category"`,
+		`class="tile-favorite"`,
+		`>Media</span>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("dashboard after PUT is missing %q", want)
+		}
+	}
+}
+
 func TestServicesAPIRejectsInvalidLists(t *testing.T) {
 	tests := []struct {
 		name string
@@ -954,6 +1086,16 @@ func TestServicesAPIRejectsInvalidLists(t *testing.T) {
 		{"missing icon", `[{"name":"A","url":"/a"}]`, "missing name"},
 		{"accent not hex", `[{"name":"A","url":"/a","icon":"i","accent":"teal"}]`, "accent"},
 		{"accent too short", `[{"name":"A","url":"/a","icon":"i","accent":"#12345"}]`, "accent"},
+		{
+			"category with surrounding whitespace",
+			`[{"name":"A","url":"/a","icon":"i","category":" Media "}]`,
+			"category must be 1-40 characters",
+		},
+		{
+			"category too long",
+			`[{"name":"A","url":"/a","icon":"i","category":"` + strings.Repeat("x", 41) + `"}]`,
+			"category must be 1-40 characters",
+		},
 		{"proxy without target", `[{"name":"A","url":"/a","icon":"i","proxy":"/demo"}]`, "proxy requires target"},
 		{"target without proxy", `[{"name":"A","url":"/a","icon":"i","target":"http://127.0.0.1:3000"}]`, "target requires proxy"},
 		{"redirect without proxy", `[{"name":"A","url":"/a","icon":"i","redirect":true}]`, "redirect requires proxy"},

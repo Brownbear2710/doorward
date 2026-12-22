@@ -3,16 +3,17 @@
 doorward is a single-binary local reverse proxy and home portal written in Go
 with only the standard library. It owns one port, serves a dark dashboard of
 service tiles, and forwards the proxy prefixes defined in `services.json` to
-the apps behind them. In this deployment that list points `/filebrowser` and
-`/ascii/` at FileBrowser and ASCII Studio — so the browser sees one origin and
-neither backend needs a rebuild.
+the apps behind them. In this deployment that list points `/filebrowser`,
+`/ascii/` and `/pharloom/` at FileBrowser, ASCII Studio and Pharloom Map — so
+the browser sees one origin and no backend needs a rebuild.
 
 - **One port, one origin** — the dashboard and every proxied app share the same
   host and port, with no CORS or cookie-scope surprises.
 - **Data-driven services** — every tile, prefix and target comes from
   `services.json`; no service route is hardcoded in the binary.
 - **Prefix-preserving proxy** — FileBrowser keeps `/filebrowser`, Vite keeps
-  `/ascii/`; their generated asset URLs keep working.
+  `/ascii/` and Pharloom Map keeps `/pharloom/`; their generated asset URLs
+  keep working.
 - **WebSocket passthrough** — FileBrowser uploads and Vite HMR survive the
   proxy, including the `101 Switching Protocols` upgrade.
 - **Stdlib only** — no runtime dependencies; the dashboard template, CSS and
@@ -41,27 +42,29 @@ link to every app with root-relative paths, and nothing has to think about CORS,
 mixed content or cookies scoped to a port.
 
 The alternative is rebuilding each backend with a different base path. Vite is
-compiled with `base: "/ascii/"` and FileBrowser is configured with
-`baseURL: "/filebrowser"`; stripping those prefixes at the proxy makes the first
+compiled with `base: "/ascii/"`, FileBrowser is configured with
+`baseURL: "/filebrowser"` and Pharloom Map with `BASE_PATH=/pharloom`;
+stripping those prefixes at the proxy makes the first
 HTML page load, then breaks every absolute asset URL the app emits. doorward
 forwards each configured prefix untouched and leaves the backends' own
 configuration alone. It replaces the earlier Express `home-dashboard` with one
-Go binary; the deployment's `services.json` reproduces the same tiles and routes.
+Go binary; the deployment's `services.json` reproduces the same tiles and routes
+and adds the Pharloom Map tile.
 
 ## Architecture
 
 ```text
 Browser ──► http://<host>:80 ──► doorward (Go net/http)
                                    │
-              ┌────────────────────┼─────────────────────┐
-              ▼                    ▼                     ▼
-      embedded dashboard    127.0.0.1:2711        127.0.0.1:2710
-      GET /                 FileBrowser            Vite / ASCII Studio
-      /css/*, /js/*         baseURL /filebrowser    base /ascii/
+              ┌────────────────────┼─────────────────────┬──────────────────────┐
+              ▼                    ▼                     ▼                      ▼
+      embedded dashboard    127.0.0.1:2711        127.0.0.1:2710         127.0.0.1:2715
+      GET /                 FileBrowser            Vite / ASCII Studio    Pharloom Map
+      /css/*, /js/*         baseURL /filebrowser    base /ascii/           BASE_PATH /pharloom
 ```
 
 doorward listens on `:PORT` (every interface) by default; the optional `-host`
-flag narrows that bind address. The two backend columns are
+flag narrows that bind address. The three backend columns are
 entries in the deployment's `services.json`; only the dashboard and its assets
 are compiled in. Every proxy route defined by a service rewrites `Host` to its
 backend and leaves the path and query unchanged. A dead backend produces `502
@@ -245,6 +248,15 @@ no proxy routes.
     "redirect": true
   },
   {
+    "name": "Pharloom Map",
+    "url": "/pharloom/",
+    "icon": "fa-solid fa-map",
+    "accent": "#adc7e0",
+    "proxy": "/pharloom",
+    "target": "http://127.0.0.1:2715",
+    "redirect": true
+  },
+  {
     "name": "Demo App",
     "url": "/demo/",
     "icon": "fa-solid fa-flask",
@@ -257,8 +269,11 @@ no proxy routes.
 
 `name` is the tile label, `url` is absolute or root-relative, and `icon` is a
 [Font Awesome](https://fontawesome.com/) class such as `fa-solid fa-folder`. All
-three must be non-blank. The first three entries keep the previous
-deployment's URLs and routes; the fourth adds a proxied app on `/demo`.
+three must be non-blank. The first four entries mirror the live deployment:
+Router Admin is a plain link, while File Browser, ASCII Studio and Pharloom Map
+are proxied backends (Pharloom Map is an Express app that keeps its own
+`BASE_PATH=/pharloom`; bare `/pharloom` redirects to `/pharloom/`). The fifth
+adds an example proxied app on `/demo`.
 
 `accent` is optional: a `#rrggbb` colour (six hex digits, case-insensitive) that
 tints that tile's icon, hover background, Proxied badge and Copy URL hover.
@@ -309,7 +324,9 @@ fonts SIL OFL 1.1, code MIT).
 also set. With `redirect: true`, the bare prefix answers `GET` with a `301` to
 the same path plus `/` (query preserved), while `<prefix>/` proxies to the
 target. Use it for frontends such as Vite that are built for the trailing-slash
-form; ASCII Studio above is the example. The default, `false`, proxies both the
+form, and for apps such as Pharloom Map that serve a base path only with a
+trailing slash; ASCII Studio and Pharloom Map above are the examples. The
+default, `false`, proxies both the
 bare prefix and the subtree.
 
 The dashboard checks these rules before saving. A successful save rewrites
@@ -354,6 +371,25 @@ still render, but `/filebrowser` and `/ascii/` return `404`.
   }
 ]
 ```
+
+The live deployment now also carries a third proxied entry, Pharloom Map, next
+to File Browser and ASCII Studio:
+
+```json
+{
+  "name": "Pharloom Map",
+  "url": "/pharloom/",
+  "icon": "fa-solid fa-map",
+  "accent": "#adc7e0",
+  "proxy": "/pharloom",
+  "target": "http://127.0.0.1:2715",
+  "redirect": true
+}
+```
+
+It was appended through `PUT /api/services` (which persists the list and
+hot-swaps the route) and required no doorward rebuild: `/pharloom` redirects to
+`/pharloom/`, and the backend keeps its own base path `/pharloom`.
 
 ### Services API
 
@@ -879,6 +915,20 @@ curl.exe http://127.0.0.1:2711/filebrowser/health
 
 A healthy backend returns JSON containing `"ok"`. A FileBrowser `baseURL` other
 than `/filebrowser` produces `404`s for pages and assets, not a `502`.
+
+### `/pharloom/` returns `502`
+
+Pharloom Map is not listening on the `target` of the Pharloom Map entry in
+`services.json` (2715 in the example). Check `pm2 list`, start or restart
+`pharloom-map`, and confirm the backend directly:
+
+```powershell
+curl.exe http://127.0.0.1:2715/pharloom/api/health
+```
+
+A healthy backend returns `{"ok":true}`. A backend started without
+`BASE_PATH=/pharloom` serves the root instead and produces `404`s through the
+proxy rather than a `502`.
 
 ### A service prefix returns `404`
 

@@ -8,10 +8,11 @@ Onboarding guide for coding agents. Full docs: `README.md`. Clean-code contract:
 doorward is a single-binary Go reverse proxy and home portal. It owns one port,
 serves an embedded dashboard whose tiles and proxy routes all come from
 `services.json`, and forwards each proxy path to a backend that keeps its own
-base path. The live deployment serves File Browser on `/filebrowser` and ASCII
-Studio on `/ascii/`, with a bare `/ascii` redirect; a fresh install starts
-empty. Tiles are edited through `PUT /api/services` and persisted to
-`services.json` next to the executable.
+base path. The live deployment serves File Browser on `/filebrowser`, ASCII
+Studio on `/ascii/` (bare `/ascii` redirect) and Pharloom Map on `/pharloom/`
+(bare `/pharloom` redirect); a fresh install starts empty. Tiles are edited
+through `PUT /api/services` and persisted to `services.json` next to the
+executable.
 
 ## Golden rules
 
@@ -214,10 +215,16 @@ go test -tags=e2e -count=1 -v ./...
 
 - PM2 app `doorward` in `ecosystem.config.js` runs `./doorward.exe` in the repo
   root with `PORT=80`.
-- `services.json` must contain the File Browser and ASCII Studio entries with
-  `proxy`, `target`, and `redirect: true` on ASCII. Earlier releases read
-  `FILEBROWSER_URL`/`ASCII_URL`; those variables are retired, and the same
-  origins now live in each service's `target`.
+- `services.json` must contain the File Browser, ASCII Studio and Pharloom Map
+  entries with `proxy`, `target`, and `redirect: true` on ASCII Studio and
+  Pharloom Map:
+  - File Browser: `proxy: "/filebrowser"`, `target: "http://127.0.0.1:2711"`.
+  - ASCII Studio: `proxy: "/ascii"`, `target: "http://127.0.0.1:2710"`,
+    `redirect: true`.
+  - Pharloom Map: `proxy: "/pharloom"`, `target: "http://127.0.0.1:2715"`,
+    `redirect: true`.
+  Earlier releases read `FILEBROWSER_URL`/`ASCII_URL`; those variables are
+  retired, and the same origins now live in each service's `target`.
 - After rebuilding, restart so the process loads the new embedded image:
 
 ```powershell
@@ -228,7 +235,8 @@ pm2 save
 
 - A running process keeps the old image in memory until restarted.
 - Verify `/`, `/css/icons.css`, `/js/icons.js`, `/api/services`, `/api/health`,
-  `/filebrowser/` and `/ascii/`, plus the bare `/ascii` 301, after the restart.
+  `/filebrowser/`, `/ascii/` and `/pharloom/`, plus the bare `/ascii` and
+  `/pharloom` 301s, after the restart.
 - Never overwrite or delete live `services.json`. LAN-only: no auth, no TLS.
 
 ## Tests

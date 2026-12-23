@@ -4,16 +4,17 @@ doorward is a single-binary local reverse proxy and home portal written in Go
 with only the standard library. It owns one port, serves a dark dashboard of
 service tiles, and forwards the proxy prefixes defined in `services.json` to
 the apps behind them. In this deployment that list points `/filebrowser`,
-`/ascii/` and `/pharloom/` at FileBrowser, ASCII Studio and Pharloom Map — so
-the browser sees one origin and no backend needs a rebuild.
+`/ascii/`, `/pharloom/` and `/hallownest/` at FileBrowser, ASCII Studio,
+Pharloom Map and Hallownest Map — so the browser sees one origin and no backend
+needs a rebuild.
 
 - **One port, one origin** — the dashboard and every proxied app share the same
   host and port, with no CORS or cookie-scope surprises.
 - **Data-driven services** — every tile, prefix and target comes from
   `services.json`; no service route is hardcoded in the binary.
 - **Prefix-preserving proxy** — FileBrowser keeps `/filebrowser`, Vite keeps
-  `/ascii/` and Pharloom Map keeps `/pharloom/`; their generated asset URLs
-  keep working.
+  `/ascii/`, Pharloom Map keeps `/pharloom/` and Hallownest Map keeps
+  `/hallownest/`; their generated asset URLs keep working.
 - **WebSocket passthrough** — FileBrowser uploads and Vite HMR survive the
   proxy, including the `101 Switching Protocols` upgrade.
 - **Stdlib only** — no runtime dependencies; the dashboard template, CSS and
@@ -43,28 +44,29 @@ mixed content or cookies scoped to a port.
 
 The alternative is rebuilding each backend with a different base path. Vite is
 compiled with `base: "/ascii/"`, FileBrowser is configured with
-`baseURL: "/filebrowser"` and Pharloom Map with `BASE_PATH=/pharloom`;
-stripping those prefixes at the proxy makes the first
-HTML page load, then breaks every absolute asset URL the app emits. doorward
-forwards each configured prefix untouched and leaves the backends' own
-configuration alone. It replaces the earlier Express `home-dashboard` with one
-Go binary; the deployment's `services.json` reproduces the same tiles and routes
-and adds the Pharloom Map tile.
+`baseURL: "/filebrowser"`, Pharloom Map with `BASE_PATH=/pharloom` and
+Hallownest Map with `BASE_PATH=/hallownest`; stripping those prefixes at the
+proxy makes the first HTML page load, then breaks every absolute asset URL the
+app emits. doorward forwards each configured prefix untouched and leaves the
+backends' own configuration alone. It replaces the earlier Express
+`home-dashboard` with one Go binary; the deployment's `services.json`
+reproduces the same tiles and routes and adds the Pharloom Map and Hallownest
+Map tiles.
 
 ## Architecture
 
 ```text
 Browser ──► http://<host>:80 ──► doorward (Go net/http)
                                    │
-              ┌────────────────────┼─────────────────────┬──────────────────────┐
-              ▼                    ▼                     ▼                      ▼
-      embedded dashboard    127.0.0.1:2711        127.0.0.1:2710         127.0.0.1:2715
-      GET /                 FileBrowser            Vite / ASCII Studio    Pharloom Map
-      /css/*, /js/*         baseURL /filebrowser    base /ascii/           BASE_PATH /pharloom
+              ┌────────────────────┼──────────────────────┬───────────────────────┬───────────────────────┐
+              ▼                    ▼                      ▼                       ▼                       ▼
+      embedded dashboard    127.0.0.1:2711         127.0.0.1:2710          127.0.0.1:2715          127.0.0.1:2716
+      GET /                 FileBrowser             Vite / ASCII Studio     Pharloom Map            Hallownest Map
+      /css/*, /js/*         baseURL /filebrowser     base /ascii/            BASE_PATH /pharloom     BASE_PATH /hallownest
 ```
 
 doorward listens on `:PORT` (every interface) by default; the optional `-host`
-flag narrows that bind address. The three backend columns are
+flag narrows that bind address. The four backend columns are
 entries in the deployment's `services.json`; only the dashboard and its assets
 are compiled in. Every proxy route defined by a service rewrites `Host` to its
 backend and leaves the path and query unchanged. A dead backend produces `502
@@ -113,9 +115,10 @@ to `/css/`, and repeated slashes or `..` segments are cleaned with a redirect.
   need PowerShell 7+ (`pwsh`), not Windows PowerShell 5.1.
 - **Backends are optional.** The dashboard, `/css` and `/js` work with no
   backends and with no `services.json`; the dashboard then shows its empty state
-  and every service prefix returns `404`. `/filebrowser` and `/ascii/` work once
-  those service entries exist and FileBrowser and Vite listen on their targets
-  (2711 and 2710 in the example).
+  and every service prefix returns `404`. `/filebrowser`, `/ascii/`,
+  `/pharloom/` and `/hallownest/` work once those service entries exist and
+  their backends listen on their targets (2711, 2710, 2715 and 2716 in the
+  example).
 - **No Node.js for the server.** doorward itself needs none; PM2 is an optional
   Node tool, and Playwright/Chromium are only for the e2e suite (its scripts
   install them).
@@ -153,10 +156,10 @@ PORT=8080 ./doorward
 Open <http://localhost:8080/>. On a fresh install the dashboard shows the
 **No services yet** empty state because there is no `services.json`; choose
 **Edit** in the header to reveal the **Add service** tile and create the first
-entry, or create the file before starting the server. The `/filebrowser` and
-`/ascii/` proxies work once those entries exist and FileBrowser and Vite listen
-on their targets (2711 and 2710 in the example). Press `Ctrl+C` to stop it
-cleanly.
+entry, or create the file before starting the server. The proxied entries (such
+as `/filebrowser`, `/ascii/`, `/pharloom/` and `/hallownest/`) work once those
+entries exist and the backends listen on their targets (2711, 2710, 2715 and
+2716 in the example). Press `Ctrl+C` to stop it cleanly.
 
 On Windows, `scripts/run-spare.ps1` wraps the build and the port check. It
 refuses to start if 8080 is already listening and never touches PM2 or port 80:
@@ -257,6 +260,15 @@ no proxy routes.
     "redirect": true
   },
   {
+    "name": "Hallownest Map",
+    "url": "/hallownest/",
+    "icon": "fa-solid fa-location-dot",
+    "accent": "#adc7e0",
+    "proxy": "/hallownest",
+    "target": "http://127.0.0.1:2716",
+    "redirect": true
+  },
+  {
     "name": "Demo App",
     "url": "/demo/",
     "icon": "fa-solid fa-flask",
@@ -269,11 +281,12 @@ no proxy routes.
 
 `name` is the tile label, `url` is absolute or root-relative, and `icon` is a
 [Font Awesome](https://fontawesome.com/) class such as `fa-solid fa-folder`. All
-three must be non-blank. The first four entries mirror the live deployment:
-Router Admin is a plain link, while File Browser, ASCII Studio and Pharloom Map
-are proxied backends (Pharloom Map is an Express app that keeps its own
-`BASE_PATH=/pharloom`; bare `/pharloom` redirects to `/pharloom/`). The fifth
-adds an example proxied app on `/demo`.
+three must be non-blank. The first five entries mirror the live deployment:
+Router Admin is a plain link, while File Browser, ASCII Studio, Pharloom Map
+and Hallownest Map are proxied backends (Pharloom Map and Hallownest Map are
+Express apps that keep their own `BASE_PATH=/pharloom` and `BASE_PATH=/hallownest`;
+bare `/pharloom` and `/hallownest` redirect to their trailing-slash forms). The
+sixth adds an example proxied app on `/demo`.
 
 `accent` is optional: a `#rrggbb` colour (six hex digits, case-insensitive) that
 tints that tile's icon, hover background, Proxied badge and Copy URL hover.
@@ -324,10 +337,10 @@ fonts SIL OFL 1.1, code MIT).
 also set. With `redirect: true`, the bare prefix answers `GET` with a `301` to
 the same path plus `/` (query preserved), while `<prefix>/` proxies to the
 target. Use it for frontends such as Vite that are built for the trailing-slash
-form, and for apps such as Pharloom Map that serve a base path only with a
-trailing slash; ASCII Studio and Pharloom Map above are the examples. The
-default, `false`, proxies both the
-bare prefix and the subtree.
+form, and for apps such as Pharloom Map and Hallownest Map that serve a base
+path only with a trailing slash; ASCII Studio, Pharloom Map and Hallownest Map
+above are the examples. The default, `false`, proxies both the bare prefix and
+the subtree.
 
 The dashboard checks these rules before saving. A successful save rewrites
 `services.json` atomically — a sibling temp file renamed over the old one, mode
@@ -372,8 +385,8 @@ still render, but `/filebrowser` and `/ascii/` return `404`.
 ]
 ```
 
-The live deployment now also carries a third proxied entry, Pharloom Map, next
-to File Browser and ASCII Studio:
+The live deployment also carries Pharloom Map and Hallownest Map as further
+proxied entries next to File Browser and ASCII Studio:
 
 ```json
 {
@@ -387,9 +400,22 @@ to File Browser and ASCII Studio:
 }
 ```
 
-It was appended through `PUT /api/services` (which persists the list and
-hot-swaps the route) and required no doorward rebuild: `/pharloom` redirects to
-`/pharloom/`, and the backend keeps its own base path `/pharloom`.
+```json
+{
+  "name": "Hallownest Map",
+  "url": "/hallownest/",
+  "icon": "fa-solid fa-location-dot",
+  "accent": "#adc7e0",
+  "proxy": "/hallownest",
+  "target": "http://127.0.0.1:2716",
+  "redirect": true
+}
+```
+
+Both were appended through `PUT /api/services` (which persists the list and
+hot-swaps the route) and required no doorward rebuild: `/pharloom` and
+`/hallownest` redirect to their trailing-slash forms, and each backend keeps its
+own base path (`/pharloom`, `/hallownest`).
 
 ### Services API
 
@@ -928,6 +954,20 @@ curl.exe http://127.0.0.1:2715/pharloom/api/health
 
 A healthy backend returns `{"ok":true}`. A backend started without
 `BASE_PATH=/pharloom` serves the root instead and produces `404`s through the
+proxy rather than a `502`.
+
+### `/hallownest/` returns `502`
+
+Hallownest Map is not listening on the `target` of the Hallownest Map entry in
+`services.json` (2716 in the example). Check `pm2 list`, start or restart
+`hallownest-map`, and confirm the backend directly:
+
+```powershell
+curl.exe http://127.0.0.1:2716/hallownest/api/health
+```
+
+A healthy backend returns `{"ok":true}`. A backend started without
+`BASE_PATH=/hallownest` serves the root instead and produces `404`s through the
 proxy rather than a `502`.
 
 ### A service prefix returns `404`

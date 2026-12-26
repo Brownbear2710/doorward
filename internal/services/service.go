@@ -5,14 +5,19 @@
 package services
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 )
+
+// maxCoverLength caps the stored cover data URL so services.json stays small.
+const maxCoverLength = 300 * 1024
 
 // Service is one dashboard tile; the JSON tags match an optional services.json.
 // Proxy and Target are an optional pair that routes a path prefix to a backend.
@@ -20,6 +25,8 @@ type Service struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
 	Icon string `json:"icon"`
+	// Description is an optional one-line subtitle shown on the tile.
+	Description string `json:"description,omitempty"`
 	// Accent is an optional "#rrggbb" tile tint; empty means the dashboard
 	// default white #ffffff.
 	Accent string `json:"accent,omitempty"`
@@ -27,9 +34,21 @@ type Service struct {
 	// uncategorised.
 	Category string `json:"category,omitempty"`
 	// Favorite marks a tile the user pinned as a favourite.
-	Favorite bool   `json:"favorite,omitempty"`
-	Proxy    string `json:"proxy,omitempty"`
-	Target   string `json:"target,omitempty"`
+	Favorite bool `json:"favorite,omitempty"`
+	// Cover is an optional base64 image data URL shown as the tile cover; empty
+	// means no cover.
+	Cover string `json:"cover,omitempty"`
+	// StartCommand is an optional shell command run from the tile to start its
+	// service; empty means the tile has no start action.
+	StartCommand string `json:"startCommand,omitempty"`
+	// StopCommand is an optional shell command run from the tile to stop its
+	// service; empty means the tile has no stop action.
+	StopCommand string `json:"stopCommand,omitempty"`
+	// WorkDir is the optional absolute working directory for the start and stop
+	// commands; empty means the runner's default directory.
+	WorkDir string `json:"workDir,omitempty"`
+	Proxy   string `json:"proxy,omitempty"`
+	Target  string `json:"target,omitempty"`
 	// Redirect 301s the bare proxy prefix to prefix + "/" instead of proxying it,
 	// for backends like Vite that only serve the subtree under a trailing slash.
 	Redirect bool `json:"redirect,omitempty"`
@@ -75,6 +94,25 @@ func Validate(services []Service) error {
 			(service.Category != strings.TrimSpace(service.Category) || utf8.RuneCountInString(service.Category) > 40) {
 			return fmt.Errorf("service %d: category must be 1-40 characters without surrounding whitespace", n)
 		}
+		if service.Description != "" &&
+			(service.Description != strings.TrimSpace(service.Description) || utf8.RuneCountInString(service.Description) > 120) {
+			return fmt.Errorf("service %d: description must be 1-120 characters without surrounding whitespace", n)
+		}
+		if service.Cover != "" && !validCover(service.Cover) {
+			return fmt.Errorf("service %d: cover must be a base64 png, jpeg, webp or gif data URL up to 300 KiB", n)
+		}
+		if service.StartCommand != "" &&
+			(service.StartCommand != strings.TrimSpace(service.StartCommand) || utf8.RuneCountInString(service.StartCommand) > 500) {
+			return fmt.Errorf("service %d: startCommand must be 1-500 characters without surrounding whitespace", n)
+		}
+		if service.StopCommand != "" &&
+			(service.StopCommand != strings.TrimSpace(service.StopCommand) || utf8.RuneCountInString(service.StopCommand) > 500) {
+			return fmt.Errorf("service %d: stopCommand must be 1-500 characters without surrounding whitespace", n)
+		}
+		if service.WorkDir != "" &&
+			(service.WorkDir != strings.TrimSpace(service.WorkDir) || !filepath.IsAbs(service.WorkDir)) {
+			return fmt.Errorf("service %d: workDir must be an absolute path without surrounding whitespace", n)
+		}
 		// Check this before the empty-pair skip: a redirect with no proxy would
 		// otherwise be accepted and then silently do nothing.
 		if service.Redirect && service.Proxy == "" {
@@ -119,6 +157,36 @@ func validAccent(accent string) bool {
 		}
 	}
 	return true
+}
+
+// validCover accepts a canonical base64 data URL for a png, jpeg, webp or gif
+// image within maxCoverLength, without whitespace in the payload. It never
+// normalises the stored value.
+func validCover(cover string) bool {
+	if len(cover) > maxCoverLength {
+		return false
+	}
+	rest, ok := strings.CutPrefix(cover, "data:image/")
+	if !ok {
+		return false
+	}
+	mime, payload, ok := strings.Cut(rest, ";base64,")
+	if !ok {
+		return false
+	}
+	switch mime {
+	case "png", "jpeg", "webp", "gif":
+	default:
+		return false
+	}
+	if payload == "" || strings.ContainsAny(payload, " \t\r\n") {
+		return false
+	}
+	decoded, err := base64.StdEncoding.Strict().DecodeString(payload)
+	if err != nil || len(decoded) == 0 {
+		return false
+	}
+	return base64.StdEncoding.EncodeToString(decoded) == payload
 }
 
 // validateProxy checks the prefix rules; the messages are appended to

@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Concept 02 — Bento command center</title>
+<link rel="stylesheet" href="assets/icons.css">
+<link rel="stylesheet" href="assets/base.css">
+<style>
+    .bento {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-rows: 1.08fr 0.92fr;
+        gap: 18px;
+    }
+    .b-card {
+        --accent: #8ab4f8;
+        position: relative;
+        min-width: 0;
+        min-height: 0;
+        overflow: hidden;
+        background: linear-gradient(155deg, #252a30, #1f2328);
+        border: 1px solid rgba(255, 255, 255, 0.085);
+        border-radius: 22px;
+        box-shadow: 0 20px 46px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.055);
+    }
+    .hero { grid-column: span 2; }
+    .wide { grid-column: span 2; }
+
+    .glass-chip, .glass-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 11px;
+        color: #f2f5f9;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        background: rgba(10, 13, 17, 0.5);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 999px;
+        backdrop-filter: blur(12px);
+    }
+    .glass-pill { letter-spacing: 0.045em; }
+    .glass-pill .dot { width: 6px; height: 6px; }
+    .glass-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 29px;
+        height: 29px;
+        color: #ffe4a3;
+        font-size: 11px;
+        background: rgba(10, 13, 17, 0.5);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 50%;
+        backdrop-filter: blur(12px);
+    }
+
+    /* ---------- Hero card ---------- */
+    .b-hero { display: flex; flex-direction: column; justify-content: space-between; border-color: rgba(255, 255, 255, 0.12); }
+    .hero-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 90% 42%; }
+    .hero-shade {
+        position: absolute; inset: 0;
+        background:
+            linear-gradient(180deg, rgba(7, 9, 13, 0.62) 0%, rgba(7, 9, 13, 0.08) 30%, rgba(7, 9, 13, 0.36) 58%, rgba(8, 10, 14, 0.94) 100%),
+            linear-gradient(90deg, rgba(8, 10, 14, 0.62) 0%, transparent 56%);
+    }
+    .hero-top { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 19px 20px 0; }
+    .hero-pills { display: flex; align-items: center; gap: 7px; }
+    .hero-content { position: relative; z-index: 1; padding: 0 24px 23px; }
+    .hero-title-row { display: flex; align-items: center; gap: 13px; }
+    .hero-ico {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 52px; height: 52px; flex: 0 0 auto;
+        color: #ffd9d9;
+        font-size: 21px;
+        background: linear-gradient(145deg, rgba(217, 99, 99, 0.92), rgba(168, 54, 54, 0.92));
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        border-radius: 16px;
+        box-shadow: 0 12px 28px rgba(217, 99, 99, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    }
+    .hero h2 { margin: 0; color: #ffffff; font-size: 36px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.08; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45); }
+    .hero-desc { margin: 10px 0 0 65px; color: rgba(236, 242, 248, 0.78); font-size: 15px; line-height: 1.4; }
+    .hero-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 21px; }
+    .hero-open {
+        display: inline-flex; align-items: center; gap: 9px;
+        height: 42px; padding: 0 17px 0 19px;
+        color: #1a0b0b; font-size: 13.5px; font-weight: 700;
+        background: linear-gradient(180deg, #ffffff, #e9eef5);
+        border: 0; border-radius: 12px;
+        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.36), inset 0 1px 0 #ffffff;
+    }
+    .hero-open svg { width: 14px; height: 14px; }
+    .hero-run { display: inline-flex; align-items: center; gap: 7px; }
+    .h-run-btn {
+        display: inline-flex; align-items: center; gap: 7px;
+        height: 42px; padding: 0 14px 0 12px;
+        color: #eef2f7; font-size: 12.5px; font-weight: 600;
+        background: rgba(20, 24, 30, 0.62);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 12px;
+        backdrop-filter: blur(10px);
+    }
+    .h-run-btn svg { width: 13px; height: 13px; }
+    .h-run-btn.start { color: #ffdada; background: rgba(217, 99, 99, 0.26); border-color: rgba(255, 170, 170, 0.34); }
+    .hero::after {
+        content: ""; position: absolute; left: 24px; right: 24px; bottom: 0; height: 2px;
+        background: linear-gradient(90deg, var(--accent), transparent 74%);
+        border-radius: 2px 2px 0 0;
+    }
+
+    /* ---------- Tall cover cards ---------- */
+    .b-tall { display: flex; flex-direction: column; }
+    .tall-cover { position: relative; flex: 0 0 auto; height: 44%; min-height: 0; overflow: hidden; background: #14171b; }
+    .tall-cover img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 42%; }
+    .tall-cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7, 9, 13, 0.4), transparent 36%, rgba(24, 27, 31, 0.45) 100%); }
+    .tall-top { position: absolute; top: 13px; left: 14px; right: 14px; z-index: 1; display: flex; align-items: center; justify-content: space-between; }
+    .tall-top .glass-icon { width: 27px; height: 27px; }
+    .tall-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding: 15px 18px 16px; }
+    .tall-body::before {
+        content: ""; position: absolute; top: 0; left: 0; right: 0; height: 140px;
+        background: radial-gradient(220px 120px at 100% 100%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%);
+        pointer-events: none;
+    }
+    .tall-title { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .mini-ico {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 30px; height: 30px; flex: 0 0 auto;
+        color: color-mix(in srgb, var(--accent) 70%, #ffffff);
+        font-size: 12px;
+        background: color-mix(in srgb, var(--accent) 16%, #24292f);
+        border: 1px solid color-mix(in srgb, var(--accent) 38%, rgba(255, 255, 255, 0.1));
+        border-radius: 9px;
+    }
+    .tall-title h2 { min-width: 0; margin: 0; overflow: hidden; color: #f5f8fb; font-size: 20px; font-weight: 670; letter-spacing: -0.015em; text-overflow: ellipsis; white-space: nowrap; }
+    .tall-desc { margin: 7px 0 0; color: #96a1ad; font-size: 12.5px; line-height: 1.4; }
+    .tall-meta { display: flex; align-items: center; gap: 11px; margin-top: 12px; color: #7f8a96; font-size: 11px; font-weight: 550; }
+    .tall-meta span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+    .tall-meta .icon { font-size: 10px; color: color-mix(in srgb, var(--accent) 58%, #aab4bf); }
+    .tall-meta .sep { width: 3px; height: 3px; flex: 0 0 auto; border-radius: 50%; background: #56606b; }
+    .tall-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
+    .pills { display: flex; align-items: center; gap: 6px; }
+    .tall-foot .status-pill, .tall-foot .plain-pill { height: 24px; padding: 0 8px; font-size: 10px; }
+    .round-open {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 34px; height: 34px; flex: 0 0 auto;
+        color: #0b1c33;
+        background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 82%, #ffffff), var(--accent));
+        border: 0; border-radius: 10px;
+        box-shadow: 0 8px 18px color-mix(in srgb, var(--accent) 22%, transparent);
+    }
+    .round-open svg { width: 14px; height: 14px; }
+    .run-mini { display: inline-flex; gap: 5px; margin-left: auto; }
+    .run-mini button {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 31px; height: 31px; padding: 0;
+        color: #c7d0da;
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 9px;
+    }
+    .run-mini button:first-child { color: color-mix(in srgb, var(--accent) 68%, #ffffff); background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: color-mix(in srgb, var(--accent) 34%, transparent); }
+    .run-mini svg { width: 11px; height: 11px; }
+
+    /* ---------- Wide File Browser card ---------- */
+    .b-wide { display: flex; flex-direction: column; justify-content: space-between; padding: 25px 26px 24px; }
+    .b-wide::before {
+        content: "";
+        position: absolute; inset: 0;
+        background:
+            radial-gradient(420px 260px at 0% 0%, rgba(254, 186, 108, 0.2), transparent 68%),
+            radial-gradient(340px 220px at 100% 100%, rgba(254, 186, 108, 0.07), transparent 70%);
+        pointer-events: none;
+    }
+    .b-wide::after {
+        content: "\f07b";
+        position: absolute;
+        right: 18px;
+        bottom: -34px;
+        color: rgba(254, 186, 108, 0.055);
+        font-family: "Font Awesome 6 Free";
+        font-weight: 900;
+        font-size: 230px;
+        line-height: 1;
+        transform: rotate(-8deg);
+        pointer-events: none;
+    }
+    .wide-top, .wide-foot { position: relative; z-index: 1; }
+    .wide-top { display: flex; align-items: flex-start; gap: 18px; }
+    .ico-tile.big { width: 74px; height: 74px; font-size: 28px; border-radius: 21px; }
+    .wide-text { flex: 1 1 auto; min-width: 0; padding-top: 1px; }
+    .kicker { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: #ffc987; font-size: 10.5px; font-weight: 700; letter-spacing: 0.13em; text-transform: uppercase; }
+    .kicker .sep { width: 3px; height: 3px; border-radius: 50%; background: #6d6255; }
+    .kicker .fav { display: inline-flex; align-items: center; gap: 5px; color: #dcc794; }
+    .kicker .fav .icon { font-size: 9.5px; }
+    .wide-text h2 { margin: 0; color: #f6f9fc; font-size: 30px; font-weight: 680; letter-spacing: -0.02em; line-height: 1.1; }
+    .wide-text p { margin: 7px 0 0; color: #9aa5b2; font-size: 14px; line-height: 1.4; }
+    .wide-status { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding-top: 2px; }
+    .wide-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 15px; border-top: 1px solid rgba(255, 255, 255, 0.075); }
+    .wide-meta { display: flex; align-items: center; gap: 7px; }
+    .meta-chip { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; color: #929da9; font-size: 11.5px; font-weight: 550; background: rgba(0, 0, 0, 0.2); border: 1px solid rgba(255, 255, 255, 0.075); border-radius: 9px; }
+    .meta-chip .icon { font-size: 10.5px; color: #e7ad6c; }
+    .wide-actions { display: flex; align-items: center; gap: 7px; }
+    .b-btn {
+        display: inline-flex; align-items: center; gap: 7px;
+        height: 37px; padding: 0 13px;
+        color: #ccd4dd; font-size: 12.5px; font-weight: 600;
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 10px;
+    }
+    .b-btn svg { width: 12px; height: 12px; }
+    .b-btn.start { color: #ffd3ac; background: rgba(254, 186, 108, 0.12); border-color: rgba(254, 186, 108, 0.32); }
+    .b-btn.primary { color: #2a1503; font-weight: 700; background: linear-gradient(180deg, #ffd193, #feba6c); border-color: transparent; box-shadow: 0 8px 18px rgba(254, 186, 108, 0.22); }
+
+    /* ---------- Add tile ---------- */
+    .b-add {
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 9px; padding: 22px;
+        text-align: center;
+        background: rgba(255, 255, 255, 0.018);
+        border: 1.5px dashed rgba(255, 255, 255, 0.17);
+        box-shadow: none;
+    }
+    .add-plus {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 50px; height: 50px; margin-bottom: 4px;
+        color: #cfe0fb;
+        background: rgba(138, 180, 248, 0.13);
+        border: 1px solid rgba(138, 180, 248, 0.3);
+        border-radius: 16px;
+    }
+    .add-plus svg { width: 20px; height: 20px; }
+    .b-add strong { color: #eef2f7; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+    .b-add span { color: #7f8a96; font-size: 12px; line-height: 1.45; }
+
+    /* ---------- Summary tile ---------- */
+    .b-summary { display: flex; flex-direction: column; padding: 20px 20px 17px; }
+    .sum-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .sum-head h3 { margin: 0; color: #eef2f7; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
+    .live-pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; color: #a9efc0; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; background: rgba(74, 222, 128, 0.09); border: 1px solid rgba(74, 222, 128, 0.22); border-radius: 999px; }
+    .live-pill .dot { width: 6px; height: 6px; box-shadow: none; }
+    .sum-main { display: flex; align-items: center; gap: 17px; margin-top: 17px; }
+    .donut {
+        position: relative; flex: 0 0 auto;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        width: 92px; height: 92px;
+        background: conic-gradient(#4ade80 0 100%);
+        border-radius: 50%;
+        box-shadow: 0 0 24px rgba(74, 222, 128, 0.16);
+    }
+    .donut::before { content: ""; position: absolute; inset: 8px; background: #20242a; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+    .donut strong { position: relative; z-index: 1; color: #f3f7fb; font-size: 21px; font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
+    .donut span { position: relative; z-index: 1; margin-top: 3px; color: #84908c; font-size: 9.5px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; }
+    .sum-copy strong { display: block; color: #e9eef4; font-size: 15px; font-weight: 650; line-height: 1.25; }
+    .sum-copy span { display: block; margin-top: 4px; color: #86919d; font-size: 11.5px; line-height: 1.4; }
+    .sum-rows { display: flex; flex-direction: column; gap: 0; margin-top: auto; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+    .sum-row { display: flex; align-items: center; justify-content: space-between; height: 29px; color: #919ca8; font-size: 12px; }
+    .sum-row + .sum-row { border-top: 1px solid rgba(255, 255, 255, 0.045); }
+    .sum-row b { color: #dfe5ec; font-weight: 650; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M4 10h12M11 5l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 20 20"><path d="M6.5 4.2v11.6L16 10z" fill="currentColor"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10" rx="1.8" fill="currentColor"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="11" y="3" width="6" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="3" y="11" width="6" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="11" y="11" width="6" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+</svg>
+
+<div class="app">
+    <header class="head">
+        <span class="brand-mark"><i class="fa-solid fa-house icon"></i></span>
+        <h1>Dashboard</h1>
+        <span class="head-sub">Home lab</span>
+        <div class="head-actions">
+            <span class="clock"><i class="fa-solid fa-clock icon"></i> Sat, 26 Dec · 14:02</span>
+            <button class="hbtn"><svg width="14" height="14"><use href="#i-grid"/></svg> Compact</button>
+            <button class="hbtn icon-only"><i class="fa-solid fa-moon icon"></i></button>
+            <button class="hbtn primary">Edit</button>
+        </div>
+    </header>
+
+    <aside class="rail">
+        <div class="rail-label">Browse</div>
+        <nav class="rail-nav">
+            <a class="nav-item active" href="#"><span class="nav-left"><span class="nav-ico"><svg width="13" height="13"><use href="#i-grid"/></svg></span> All services</span><span class="count">4</span></a>
+            <a class="nav-item" href="#"><span class="nav-left"><span class="nav-ico"><i class="fa-solid fa-clock-rotate-left"></i></span> Recent</span></a>
+            <a class="nav-item" href="#"><span class="nav-left"><span class="nav-ico"><i class="fa-solid fa-heart"></i></span> Favourites</span><span class="count">2</span></a>
+        </nav>
+        <div class="rail-label spaced">Categories</div>
+        <nav class="rail-nav">
+            <a class="nav-item" href="#"><span class="nav-left"><span class="nav-ico"><i class="fa-solid fa-folder"></i></span> Tools</span><span class="count">1</span></a>
+            <a class="nav-item" href="#"><span class="nav-left"><span class="nav-ico"><i class="fa-solid fa-font"></i></span> Creative</span><span class="count">1</span></a>
+            <a class="nav-item" href="#"><span class="nav-left"><span class="nav-ico"><i class="fa-solid fa-map"></i></span> Maps</span><span class="count">2</span></a>
+        </nav>
+        <div class="rail-foot">
+            <div class="rail-note">
+                <span class="pulse"></span>
+                <div><strong>All systems online</strong><span>4 of 4 services reachable</span></div>
+            </div>
+        </div>
+    </aside>
+
+    <main class="main">
+        <div class="topline">
+            <div class="search"><i class="fa-solid fa-magnifying-glass icon"></i><span>Filter services</span><kbd>/</kbd></div>
+            <div class="topline-right">
+                <span class="summary-chip green"><span class="dot"></span> 4 online</span>
+                <span class="summary-chip">Bento view</span>
+            </div>
+        </div>
+
+        <section class="bento">
+            <!-- Hero: Pharloom Map -->
+            <article class="b-card b-hero hero" style="--accent:#d96363">
+                <img class="hero-bg" src="assets/cover-pharloom-map.webp" alt="">
+                <div class="hero-shade"></div>
+                <div class="hero-top">
+                    <div class="hero-pills">
+                        <span class="glass-chip">Maps</span>
+                        <span class="glass-pill"><span class="dot"></span> Online</span>
+                        <span class="glass-pill">Proxied</span>
+                    </div>
+                    <span class="glass-icon"><i class="fa-solid fa-star"></i></span>
+                </div>
+                <div class="hero-content">
+                    <div class="hero-title-row">
+                        <span class="hero-ico"><i class="fa-solid fa-map"></i></span>
+                        <h2>Pharloom Map</h2>
+                    </div>
+                    <p class="hero-desc">Map of Hollow Knight Silksong</p>
+                    <div class="hero-actions">
+                        <button class="hero-open">Open map <svg><use href="#i-arrow"/></svg></button>
+                        <div class="hero-run">
+                            <button class="h-run-btn start"><svg><use href="#i-play"/></svg> Start</button>
+                            <button class="h-run-btn"><svg><use href="#i-stop"/></svg> Stop</button>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- Tall: Hallownest Map -->
+            <article class="b-card b-tall" style="--accent:#409fa5">
+                <div class="tall-cover">
+                    <img src="assets/cover-hallownest-map.webp" alt="" style="object-position: 84% 42%">
+                    <div class="tall-top">
+                        <span class="glass-chip">Maps</span>
+                        <span class="glass-icon"><i class="fa-solid fa-star"></i></span>
+                    </div>
+                </div>
+                <div class="tall-body">
+                    <div class="tall-title"><span class="mini-ico"><i class="fa-solid fa-location-dot"></i></span><h2>Hallownest Map</h2></div>
+                    <p class="tall-desc">Map of Hollow Knight</p>
+                    <div class="tall-meta">
+                        <span><i class="fa-solid fa-link icon"></i> /hallownest/</span>
+                        <span class="sep"></span>
+                        <span><i class="fa-solid fa-clock-rotate-left icon"></i> just now</span>
+                    </div>
+                    <div class="tall-foot">
+                        <div class="pills"><span class="status-pill"><span class="dot"></span> Online</span><span class="plain-pill">Proxied</span></div>
+                        <span class="run-mini"><button><svg><use href="#i-play"/></svg></button><button><svg><use href="#i-stop"/></svg></button></span>
+                        <button class="round-open"><svg><use href="#i-arrow"/></svg></button>
+                    </div>
+                </div>
+            </article>
+
+            <!-- Tall: ASCII Studio -->
+            <article class="b-card b-tall" style="--accent:#f5b8ff">
+                <div class="tall-cover">
+                    <img src="assets/cover-ascii-studio.webp" alt="">
+                    <div class="tall-top">
+                        <span class="glass-chip">Creative</span>
+                        <span class="glass-icon"><i class="fa-solid fa-star"></i></span>
+                    </div>
+                </div>
+                <div class="tall-body">
+                    <div class="tall-title"><span class="mini-ico"><i class="fa-solid fa-font"></i></span><h2>ASCII Studio</h2></div>
+                    <p class="tall-desc">Turn images and videos into ASCII art</p>
+                    <div class="tall-meta">
+                        <span><i class="fa-solid fa-link icon"></i> /ascii/</span>
+                        <span class="sep"></span>
+                        <span><i class="fa-solid fa-clock-rotate-left icon"></i> just now</span>
+                    </div>
+                    <div class="tall-foot">
+                        <div class="pills"><span class="status-pill"><span class="dot"></span> Online</span><span class="plain-pill">Proxied</span></div>
+                        <span class="run-mini"><button><svg><use href="#i-play"/></svg></button><button><svg><use href="#i-stop"/></svg></button></span>
+                        <button class="round-open"><svg><use href="#i-arrow"/></svg></button>
+                    </div>
+                </div>
+            </article>
+
+            <!-- Wide: File Browser -->
+            <article class="b-card b-wide wide" style="--accent:#feba6c">
+                <div class="wide-top">
+                    <span class="ico-tile big"><i class="fa-solid fa-folder"></i></span>
+                    <div class="wide-text">
+                        <div class="kicker"><span>Tools</span><span class="sep"></span><span class="fav"><i class="fa-solid fa-star icon"></i> Favourite</span></div>
+                        <h2>File Browser</h2>
+                        <p>Browse the files on the laptop</p>
+                    </div>
+                    <div class="wide-status">
+                        <span class="status-pill"><span class="dot"></span> Online</span>
+                        <span class="plain-pill">Proxied</span>
+                    </div>
+                </div>
+                <div class="wide-foot">
+                    <div class="wide-meta">
+                        <span class="meta-chip"><i class="fa-solid fa-link icon"></i> /filebrowser</span>
+                        <span class="meta-chip"><i class="fa-solid fa-clock-rotate-left icon"></i> Checked just now</span>
+                    </div>
+                    <div class="wide-actions">
+                        <button class="b-btn start"><svg><use href="#i-play"/></svg> Start</button>
+                        <button class="b-btn"><svg><use href="#i-stop"/></svg> Stop</button>
+                        <button class="b-btn primary">Open <svg><use href="#i-arrow"/></svg></button>
+                    </div>
+                </div>
+            </article>
+
+            <!-- Add service -->
+            <article class="b-card b-add">
+                <span class="add-plus"><svg><use href="#i-plus"/></svg></span>
+                <strong>Add service</strong>
+                <span>Register a new tile in Edit mode</span>
+            </article>
+
+            <!-- Summary -->
+            <article class="b-card b-summary">
+                <div class="sum-head">
+                    <h3>Home lab</h3>
+                    <span class="live-pill"><span class="dot"></span> Live</span>
+                </div>
+                <div class="sum-main">
+                    <div class="donut"><strong>4/4</strong><span>online</span></div>
+                    <div class="sum-copy">
+                        <strong>All systems nominal</strong>
+                        <span>Every proxied service answered its last health check.</span>
+                    </div>
+                </div>
+                <div class="sum-rows">
+                    <div class="sum-row"><span>Proxied services</span><b>4</b></div>
+                    <div class="sum-row"><span>Categories</span><b>3</b></div>
+                    <div class="sum-row"><span>Favourites</span><b>2</b></div>
+                </div>
+            </article>
+        </section>
+    </main>
+
+    <footer class="foot">
+        <span>4 services</span><span class="sep"></span><span>LAN only</span>
+        <span class="foot-right">Shortcuts <kbd>?</kbd></span>
+    </footer>
+</div>
+</body>
+</html>

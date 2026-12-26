@@ -11,8 +11,9 @@ import (
 	"github.com/Brownbear2710/doorward/internal/services"
 )
 
-// maxServiceBody bounds a PUT so a stray upload cannot exhaust memory.
-const maxServiceBody = 1 << 20
+// maxServiceBody bounds a PUT so a stray upload cannot exhaust memory; cover
+// images are base64 data URLs embedded in the list, so it allows 8 MiB.
+const maxServiceBody = 8 << 20
 
 // getServices returns the live list; the store already guarantees [].
 func (s *Server) getServices(w http.ResponseWriter, _ *http.Request) {

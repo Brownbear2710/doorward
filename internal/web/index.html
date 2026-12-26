@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
     <title>Dashboard :: Home</title>
+    <script src="/js/theme.js"></script>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='%233b82f6'><path d='M277.8 8.6c-12.3-11.4-31.3-11.4-43.5 0l-224 208c-9.6 9-12.8 22.9-8 35.1S18.8 272 32 272l16 0 0 176c0 35.3 28.7 64 64 64l288 0c35.3 0 64-28.7 64-64l0-176 16 0c13.2 0 25-8.1 29.8-20.3s1.6-26.2-8-35.1l-224-208zM240 320l32 0c26.5 0 48 21.5 48 48l0 96-128 0 0-96c0-26.5 21.5-48 48-48z'/></svg>">
     <link rel="stylesheet" href="/css/icons.css">
     <link rel="stylesheet" href="/css/style.css">
@@ -17,19 +18,20 @@
                 <path d="M2 4h12M2 8h12M2 12h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
             </svg>
         </button>
+        <span class="brand-mark" aria-hidden="true"><i class="fa-solid fa-house brand-icon"></i></span>
         <h1>Dashboard</h1>
+        <span class="dashboard-subtitle">Home lab</span>
         <div class="header-meta">
             <time class="dashboard-clock" id="clock" aria-hidden="true"></time>
-            <button type="button" class="density-toggle" id="density-toggle" aria-pressed="false" title="Toggle tile density">
-                <span class="density-label">Compact</span>
-                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
-                    <rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/>
-                    <rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/>
-                    <rect x="2" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/>
-                    <rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/>
+            <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to light theme" title="Switch to light theme">
+                <svg class="theme-icon theme-icon-sun" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                    <circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                    <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+                <svg class="theme-icon theme-icon-moon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                    <path d="M13.2 9.8A5.6 5.6 0 0 1 6.2 2.8a5.6 5.6 0 1 0 7 7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
                 </svg>
             </button>
-            <button type="button" class="edit-toggle" id="edit-toggle" aria-pressed="false">Edit</button>
         </div>
     </header>
 
@@ -43,34 +45,58 @@
             </button>
         </div>
         <nav class="sidebar-nav" id="sidebar-nav">
-            <button type="button" class="nav-filter" data-filter="all" aria-current="page">All services <span class="nav-count" id="count-all">{{len .Services}}</span></button>
-            <button type="button" class="nav-filter" data-filter="recent">Recent</button>
-            <button type="button" class="nav-filter" data-filter="favorite">Favourites</button>
+            <button type="button" class="nav-filter" data-filter="all" aria-current="page">
+                <span class="nav-left"><span class="nav-ico" aria-hidden="true"><i class="fa-solid fa-table-columns"></i></span><span class="nav-label">All services</span></span>
+                <span class="nav-count" id="count-all">{{len .Services}}</span>
+            </button>
+            <button type="button" class="nav-filter" data-filter="favorite">
+                <span class="nav-left"><span class="nav-ico" aria-hidden="true"><i class="fa-solid fa-heart"></i></span><span class="nav-label">Favourites</span></span>
+                <span class="nav-count" id="count-favorites">0</span>
+            </button>
             <p class="sidebar-heading" id="category-heading">Categories</p>
             <div class="sidebar-categories" id="category-list"></div>
         </nav>
+        <div class="rail-foot">
+            <section class="home-card" id="home-card" aria-label="Home lab summary">
+                <div class="home-head">
+                    <h3>Home lab</h3>
+                    <span class="home-live"><span class="dot" aria-hidden="true"></span> Live</span>
+                </div>
+                <div class="home-main">
+                    <div class="home-donut" id="home-donut" role="img" aria-label="Service health pending">
+                        <strong id="home-online">–</strong><span>online</span>
+                    </div>
+                    <div class="home-copy">
+                        <strong id="home-status">Checking services…</strong>
+                        <span id="home-detail">Running health checks.</span>
+                    </div>
+                </div>
+                <div class="home-rows">
+                    <div class="home-row"><span>Proxied services</span><b id="home-proxied">0</b></div>
+                    <div class="home-row"><span>Categories</span><b id="home-categories">0</b></div>
+                    <div class="home-row"><span>Favourites</span><b id="home-favorites">0</b></div>
+                </div>
+            </section>
+        </div>
     </aside>
     <div class="nav-backdrop" id="nav-backdrop" hidden></div>
 
     <main class="dashboard-main" id="dashboard-main">
         {{if .Services}}
         <div class="dashboard-tools">
-            <div class="filter-field">
-                <input type="search" id="service-filter" aria-label="Filter services" aria-keyshortcuts="/" placeholder="Filter services" autocomplete="off" spellcheck="false">
-                <kbd class="filter-kbd" aria-hidden="true">/</kbd>
+            <div class="topline">
+                <div class="filter-field">
+                    <i class="fa-solid fa-magnifying-glass filter-icon" aria-hidden="true"></i>
+                    <input type="search" id="service-filter" aria-label="Filter services" aria-keyshortcuts="/" placeholder="Filter services" autocomplete="off" spellcheck="false">
+                    <kbd class="filter-kbd" aria-hidden="true">/</kbd>
+                </div>
             </div>
-            <p class="filter-status" id="filter-status" role="status" aria-live="polite"></p>
             <p class="filter-empty" id="filter-empty" hidden></p>
             <p class="visually-hidden" id="reorder-hint">Drag a tile handle to reorder, or focus a handle and use the arrow keys.</p>
             <p class="reorder-status" id="reorder-status" role="status" aria-live="polite"></p>
-            <p class="visually-hidden" id="copy-status" role="status" aria-live="polite"></p>
+            <p class="run-status" id="run-status" role="status" aria-live="polite"></p>
         </div>
         {{end}}
-
-        <section class="recent-strip" id="recent-strip" aria-labelledby="recent-title" hidden>
-            <h2 class="recent-title" id="recent-title">Recent</h2>
-            <div class="recent-links" id="recent-links"></div>
-        </section>
 
         {{if not .Services}}
         <section class="empty-state" id="empty-state" aria-labelledby="empty-title">
@@ -82,13 +108,13 @@
                 <path d="M22 38l6-8 5 5 4-6 5 9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.7"/>
             </svg>
             <h2 id="empty-title">No services yet</h2>
-            <p class="empty-state-text">Choose <strong>Edit</strong> to show the <strong>Add service</strong> tile and create the first entry.</p>
+            <p class="empty-state-text">Right-click anywhere on the dashboard to add your first service.</p>
         </section>
         {{end}}
 
         <div class="grid" id="service-grid">
             {{range .Services}}
-                <div class="tile" data-name="{{.Name}}" data-link="{{.URL}}" data-icon-class="{{.Icon}}" data-accent="{{.Accent}}" data-category="{{.Category}}" data-favorite="{{.Favorite}}" data-proxy="{{.Proxy}}" data-target="{{.Target}}" data-redirect="{{.Redirect}}"{{if .Accent}} style="--tile-accent: {{.Accent}}"{{end}}>
+                <div class="tile" data-name="{{.Name}}" data-link="{{.URL}}" data-icon-class="{{.Icon}}" data-accent="{{.Accent}}" data-category="{{.Category}}" data-favorite="{{.Favorite}}" data-proxy="{{.Proxy}}" data-target="{{.Target}}" data-redirect="{{.Redirect}}" data-start-command="{{.StartCommand}}" data-stop-command="{{.StopCommand}}" data-workdir="{{.WorkDir}}"{{if .Accent}} style="--tile-accent: {{.Accent}}"{{end}}>
                     <button type="button" class="tile-handle" data-action="reorder" aria-label="Reorder {{.Name}}" aria-describedby="reorder-hint" title="Drag to reorder, or use the arrow keys">
                         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
                             <circle cx="5.5" cy="4.5" r="1.4" fill="currentColor"/>
@@ -99,38 +125,47 @@
                             <circle cx="10.5" cy="11.5" r="1.4" fill="currentColor"/>
                         </svg>
                     </button>
-                    <a href="{{.URL}}" target="_self" class="btn">
-                        <i class="{{.Icon}} icon"></i>
-                        <span class="name">{{.Name}}</span>
-                        {{if .Category}}<span class="tile-category">{{.Category}}</span>{{end}}
-                        {{if .Favorite}}<span class="tile-favorite" aria-label="Favourite" title="Favourite">★</span>{{end}}
-                        {{if .Proxy}}<span class="tile-badge">Proxied</span>{{end}}
+                    <a href="{{.URL}}" target="_self" class="btn{{if .Cover}} has-cover{{end}}">
+                        {{if .Cover}}
+                        <span class="tile-cover"><img src="{{coverURL .Cover}}" alt="" loading="lazy" draggable="false"></span>
+                        {{else}}
+                        <span class="tile-art" aria-hidden="true"><i class="{{.Icon}}"></i></span>
+                        {{end}}
+                        <span class="tile-info">
+                            <span class="tile-title">
+                                <span class="tile-icon"><i class="{{.Icon}} icon"></i></span>
+                                <span class="name">{{.Name}}</span>
+                            </span>
+                            {{if .Description}}<span class="tile-description" title="{{.Description}}">{{.Description}}</span>{{end}}
+                        </span>
                     </a>
-                    <span class="tile-health" data-health="unknown" role="img" aria-label="Health unknown" title="Health unknown"></span>
-                    <button type="button" class="tile-copy" data-action="copy" aria-label="Copy URL for {{.Name}}" title="Copy URL">
-                        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
-                            <rect x="5" y="5" width="8" height="9" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>
-                            <path d="M11 5V3.6A1.6 1.6 0 0 0 9.4 2H4.6A1.6 1.6 0 0 0 3 3.6v7.8A1.6 1.6 0 0 0 4.6 13H5" fill="none" stroke="currentColor" stroke-width="1.4"/>
-                        </svg>
-                    </button>
-                    <div class="tile-actions">
-                        <button type="button" class="tile-action" data-action="edit" aria-label="Edit {{.Name}}">
-                            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
-                                <path d="M11.7 1.3a1.5 1.5 0 0 1 2.1 0l.9.9a1.5 1.5 0 0 1 0 2.1l-8.2 8.2-3.5.9.9-3.5 8.2-8.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-                            </svg>
-                        </button>
-                        <button type="button" class="tile-action" data-action="remove" aria-label="Remove {{.Name}}">
-                            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
-                                <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-                            </svg>
-                        </button>
+                    <div class="tile-top">
+                        {{if .Category}}<span class="tile-category">{{.Category}}</span>{{end}}
+                        <div class="tile-status">
+                            <span class="tile-health" data-health="unknown" role="img" aria-label="Health unknown" title="Health unknown"><span class="tile-health-label" aria-hidden="true">Unknown</span></span>
+                            <button type="button" class="tile-favorite" data-action="favorite" aria-pressed="{{.Favorite}}" aria-label="{{if .Favorite}}Remove {{.Name}} from favourites{{else}}Add {{.Name}} to favourites{{end}}" title="{{if .Favorite}}Remove from favourites{{else}}Add to favourites{{end}}">
+                                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false"><path d="M12 2.8l2.85 5.78 6.38.93-4.62 4.5 1.09 6.35L12 17.36 6.3 20.36l1.09-6.35-4.62-4.5 6.38-.93z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="tile-bottom">
+                        <span class="tile-meta">
+                            <span class="tile-route"><i class="fa-solid fa-link tile-meta-icon" aria-hidden="true"></i><span>{{routeLabel .URL .Proxy}}</span></span>
+                            <span class="tile-meta-sep" aria-hidden="true"></span>
+                            <span class="tile-checked"><i class="fa-solid fa-clock-rotate-left tile-meta-icon" aria-hidden="true"></i><span class="tile-checked-text">Checking…</span></span>
+                        </span>
+                        {{if or .StartCommand .StopCommand}}
+                        <div class="tile-run">
+                            <button type="button" class="tile-run-button" data-action="{{if .StartCommand}}start{{else}}stop{{end}}" data-start-command="{{.StartCommand}}" data-stop-command="{{.StopCommand}}" aria-label="{{if .StartCommand}}Start{{else}}Stop{{end}} {{.Name}}" title="{{if .StartCommand}}Start{{else}}Stop{{end}}">
+                                <svg class="tile-run-icon tile-run-icon-start" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M5 3.2v9.6l8-4.8z" fill="currentColor"/></svg>
+                                <svg class="tile-run-icon tile-run-icon-stop" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><rect x="4" y="4" width="8" height="8" rx="1.2" fill="currentColor"/></svg>
+                                <span class="tile-run-label">{{if .StartCommand}}Start{{else}}Stop{{end}}</span>
+                            </button>
+                        </div>
+                        {{end}}
                     </div>
                 </div>
             {{end}}
-            <button type="button" class="add-tile" id="add-service" aria-haspopup="dialog" hidden>
-                <span class="add-tile-plus" aria-hidden="true">+</span>
-                <span class="add-tile-label">Add service</span>
-            </button>
         </div>
     </main>
 
@@ -158,16 +193,33 @@
             </div>
 
             <div class="editor-field">
+                <label class="editor-label" for="service-description">Description</label>
+                <input type="text" id="service-description" name="description" autocomplete="off" spellcheck="false" placeholder="e.g. Media library">
+                <span class="editor-hint">Optional subtitle shown on the tile. Up to 120 characters.</span>
+            </div>
+
+            <div class="editor-field">
+                <label class="editor-label" for="service-cover-pick">Cover image</label>
+                <input type="hidden" id="service-cover" name="cover">
+                <input type="file" id="service-cover-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+                <div class="editor-cover-control">
+                    <div class="editor-cover-preview" id="service-cover-preview" hidden>
+                        <img id="service-cover-preview-image" alt="">
+                    </div>
+                    <div class="editor-cover-actions">
+                        <button type="button" class="editor-cover-pick" id="service-cover-pick">Choose image</button>
+                        <button type="button" class="editor-cover-remove" id="service-cover-remove" hidden>Remove cover</button>
+                    </div>
+                </div>
+                <span class="editor-hint">Optional. Shown across the top of the tile, cropped to 2:1. PNG, JPEG, WebP or GIF.</span>
+            </div>
+
+            <div class="editor-field">
                 <label class="editor-label" for="service-category">Category</label>
                 <input type="text" id="service-category" name="category" list="category-options" autocomplete="off" spellcheck="false" placeholder="e.g. Media">
                 <datalist id="category-options"></datalist>
                 <span class="editor-hint">Optional group shown in the sidebar. Up to 40 characters.</span>
             </div>
-
-            <label class="editor-check">
-                <input type="checkbox" id="service-favorite" name="favorite">
-                <span>Show in Favourites</span>
-            </label>
 
             <div class="editor-field">
                 <label class="editor-label" id="service-icon-label" for="service-icon-choose">Icon</label>
@@ -191,18 +243,20 @@
             <div class="editor-field">
                 <label class="editor-label" for="service-accent">Accent colour</label>
                 <input type="color" id="service-accent" name="accent" value="#ffffff">
-                <span class="editor-hint">Used for this tile's icon, hover and Proxied badge. Defaults to white.</span>
+                <span class="editor-hint">Used for this tile's icon, hover and accent highlights. Defaults to white.</span>
             </div>
 
             <fieldset class="editor-proxy">
                 <legend>Optional reverse proxy</legend>
-                <div class="editor-field">
-                    <label class="editor-label" for="service-proxy">Prefix</label>
-                    <input type="text" id="service-proxy" name="proxy" autocomplete="off" spellcheck="false" placeholder="/demo">
-                </div>
-                <div class="editor-field">
-                    <label class="editor-label" for="service-target">Target origin</label>
-                    <input type="text" id="service-target" name="target" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:3000">
+                <div class="editor-fieldset-fields">
+                    <div class="editor-field">
+                        <label class="editor-label" for="service-proxy">Prefix</label>
+                        <input type="text" id="service-proxy" name="proxy" autocomplete="off" spellcheck="false" placeholder="/demo">
+                    </div>
+                    <div class="editor-field">
+                        <label class="editor-label" for="service-target">Target origin</label>
+                        <input type="text" id="service-target" name="target" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:3000">
+                    </div>
                 </div>
                 <label class="editor-check">
                     <input type="checkbox" id="service-redirect" name="redirect">
@@ -210,6 +264,26 @@
                 </label>
                 <p class="editor-hint">Use this for backends that require a trailing slash, such as ASCII Studio.</p>
                 <p class="editor-hint">Fill both to proxy the prefix to a backend, or leave both empty. Redirect needs both too.</p>
+            </fieldset>
+
+            <fieldset class="editor-run">
+                <legend>Optional start/stop commands</legend>
+                <div class="editor-fieldset-fields">
+                    <div class="editor-field">
+                        <label class="editor-label" for="service-start-command">Start command</label>
+                        <input type="text" id="service-start-command" name="startCommand" autocomplete="off" spellcheck="false" placeholder="e.g. pm2 start ecosystem.config.js">
+                    </div>
+                    <div class="editor-field">
+                        <label class="editor-label" for="service-stop-command">Stop command</label>
+                        <input type="text" id="service-stop-command" name="stopCommand" autocomplete="off" spellcheck="false" placeholder="e.g. pm2 stop ecosystem.config.js">
+                    </div>
+                    <div class="editor-field">
+                        <label class="editor-label" for="service-workdir">Working directory</label>
+                        <input type="text" id="service-workdir" name="workDir" autocomplete="off" spellcheck="false" placeholder="Absolute path, e.g. D:\Apps\MyService">
+                        <span class="editor-hint">Absolute directory the commands run in. Leave empty to use doorward's own directory.</span>
+                    </div>
+                </div>
+                <p class="editor-hint">Commands run through the OS shell from the dashboard. Leave a command empty to hide its button. Anyone who can open the dashboard can run them.</p>
             </fieldset>
         </div>
 
@@ -249,9 +323,8 @@
             <ul class="shortcuts-list">
                 <li><kbd>/</kbd><span>Focus the service filter</span></li>
                 <li><kbd>?</kbd><span>Open this shortcuts dialog</span></li>
-                <li><kbd>e</kbd><span>Toggle edit mode</span></li>
-                <li><kbd>Esc</kbd><span>Close the dialog, drawer or filter</span></li>
-                <li><kbd>Arrow keys</kbd><span>Reorder tiles while editing</span></li>
+                <li><kbd>Esc</kbd><span>Close the dialog, drawer, filter or menus</span></li>
+                <li><kbd>Arrow keys</kbd><span>Move the focused tile while reordering</span></li>
             </ul>
         </div>
 
@@ -262,6 +335,15 @@
         </div>
     </div>
 </dialog>
+
+<div class="context-menu" id="context-menu" role="menu" aria-label="Dashboard actions" hidden>
+    <button type="button" class="context-menu-item" role="menuitem" data-context-action="add">Add new tile</button>
+    <button type="button" class="context-menu-item" role="menuitem" data-context-action="reorder">Reorder tiles</button>
+    <button type="button" class="context-menu-item" role="menuitem" data-context-action="edit" hidden>Edit tile</button>
+    <button type="button" class="context-menu-item context-menu-item-danger" role="menuitem" data-context-action="remove" hidden>Remove tile</button>
+</div>
+
+<button type="button" class="reorder-done" id="reorder-done" aria-label="Done reordering" hidden>Done</button>
 
 <script src="/js/icons.js" defer></script>
 <script src="/js/dashboard.js" defer></script>

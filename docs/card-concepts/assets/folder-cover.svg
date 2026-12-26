@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3a2414"/>
+      <stop offset="0.48" stop-color="#24170f"/>
+      <stop offset="1" stop-color="#11151b"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.28" cy="0.32" r="0.62">
+      <stop offset="0" stop-color="#ffb45f" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#f08a33" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#f08a33" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="folderBack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffc477"/>
+      <stop offset="1" stop-color="#e9822d"/>
+    </linearGradient>
+    <linearGradient id="folderFront" x1="0" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#ffd08a"/>
+      <stop offset="0.48" stop-color="#f9a54f"/>
+      <stop offset="1" stop-color="#db6f1f"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff8ec"/>
+      <stop offset="1" stop-color="#f4dfc2"/>
+    </linearGradient>
+    <linearGradient id="paper2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe9cd"/>
+      <stop offset="1" stop-color="#eec59b"/>
+    </linearGradient>
+    <filter id="blur60" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="60"/>
+    </filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="34" stdDeviation="34" flood-color="#0a0603" flood-opacity="0.58"/>
+    </filter>
+    <pattern id="dots" width="44" height="44" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.5" fill="#ffd9a8" opacity="0.16"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="800" fill="url(#bg)"/>
+  <rect width="1200" height="800" fill="url(#glow)"/>
+  <rect width="1200" height="800" fill="url(#dots)"/>
+
+  <circle cx="950" cy="130" r="230" fill="#f08a33" opacity="0.12" filter="url(#blur60)"/>
+  <circle cx="180" cy="690" r="220" fill="#ffcf8a" opacity="0.1" filter="url(#blur60)"/>
+
+  <!-- decorative rings -->
+  <circle cx="985" cy="230" r="168" fill="none" stroke="#ffc477" stroke-opacity="0.15" stroke-width="1.5"/>
+  <circle cx="985" cy="230" r="228" fill="none" stroke="#ffc477" stroke-opacity="0.09" stroke-width="1.5"/>
+  <circle cx="985" cy="230" r="292" fill="none" stroke="#ffc477" stroke-opacity="0.05" stroke-width="1.5"/>
+
+  <!-- floating file cards -->
+  <g transform="translate(742 118) rotate(9)">
+    <rect width="152" height="190" rx="20" fill="#1c222b" stroke="#ffc477" stroke-opacity="0.2"/>
+    <rect x="24" y="28" width="44" height="44" rx="12" fill="#feba6c" fill-opacity="0.22"/>
+    <path d="M36 43h20M36 51h20M36 59h12" stroke="#ffd9a8" stroke-width="4" stroke-linecap="round"/>
+    <rect x="24" y="98" width="104" height="10" rx="5" fill="#ffffff" fill-opacity="0.18"/>
+    <rect x="24" y="120" width="76" height="10" rx="5" fill="#ffffff" fill-opacity="0.1"/>
+    <rect x="24" y="150" width="58" height="22" rx="11" fill="#feba6c" fill-opacity="0.2"/>
+  </g>
+  <g transform="translate(150 156) rotate(-8)">
+    <rect width="138" height="170" rx="18" fill="#1c222b" stroke="#ffc477" stroke-opacity="0.17"/>
+    <rect x="22" y="24" width="42" height="42" rx="12" fill="#feba6c" fill-opacity="0.2"/>
+    <path d="M33 38h20M33 45h20M33 52h11" stroke="#ffd9a8" stroke-width="4" stroke-linecap="round"/>
+    <rect x="22" y="90" width="92" height="9" rx="4.5" fill="#ffffff" fill-opacity="0.16"/>
+    <rect x="22" y="110" width="64" height="9" rx="4.5" fill="#ffffff" fill-opacity="0.09"/>
+  </g>
+
+  <!-- folder back -->
+  <g filter="url(#shadow)">
+    <path d="M315 300c0-34 27-61 61-61h112c16 0 31 6 42 17l26 26h208c37 0 67 30 67 67v214c0 38-31 69-69 69H388c-40 0-73-33-73-73V300z" fill="url(#folderBack)"/>
+    <!-- papers inside -->
+    <g transform="translate(392 210) rotate(-4)">
+      <rect width="252" height="318" rx="22" fill="url(#paper)"/>
+      <rect x="30" y="32" width="76" height="76" rx="20" fill="#2a1a10"/>
+      <path d="M52 58h32M52 70h32M52 82h18" stroke="#ffbf72" stroke-width="6" stroke-linecap="round"/>
+      <rect x="30" y="142" width="176" height="14" rx="7" fill="#c49667" opacity="0.7"/>
+      <rect x="30" y="172" width="128" height="14" rx="7" fill="#d8b48c" opacity="0.75"/>
+      <rect x="30" y="218" width="92" height="34" rx="17" fill="#f2a34c" opacity="0.3"/>
+    </g>
+    <g transform="translate(626 250) rotate(7)">
+      <rect width="184" height="238" rx="20" fill="url(#paper2)"/>
+      <circle cx="42" cy="44" r="18" fill="#f2a34c" opacity="0.4"/>
+      <rect x="26" y="86" width="130" height="12" rx="6" fill="#b98355" opacity="0.65"/>
+      <rect x="26" y="112" width="96" height="12" rx="6" fill="#c99b70" opacity="0.65"/>
+      <rect x="26" y="168" width="130" height="36" rx="12" fill="#8c4c1c" opacity="0.15"/>
+    </g>
+    <!-- folder front -->
+    <path d="M295 360c0-17 14-31 31-31h548c22 0 38 22 32 43l-52 194c-7 27-31 46-59 46H357c-34 0-60-31-54-64l48-260c4-22 23-38 45-38h123c8 0 15 3 21 9l25 25h158c20 0 36 16 36 36v40H295z" fill="url(#folderFront)" opacity="0.98" transform="translate(8 44)"/>
+    <path d="M304 392c0-17 14-31 31-31h548c22 0 38 22 32 43l-48 176c-7 27-31 46-59 46H356c-33 0-59-31-53-63l49-245c4-22 23-38 45-38h122c8 0 15 3 21 9l25 25h158c20 0 36 16 36 36v42H304z" fill="url(#folderFront)"/>
+    <path d="M354 370h520c12 0 20 11 17 22l-45 164c-3 11-13 19-24 19H362c-13 0-23-12-20-25l46-160c4-12 15-20 26-20h-60z" fill="#ffe0ae" opacity="0.22"/>
+    <path d="M329 596c6 14 20 23 36 23h496c21 0 39-13 46-32" fill="none" stroke="#7c3b0e" stroke-opacity="0.35" stroke-width="8" stroke-linecap="round"/>
+  </g>
+</svg>

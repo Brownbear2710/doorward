@@ -105,12 +105,19 @@ type doorward struct {
 // test are the data-driven ones a live install would load; a test that needs a
 // different list passes its own seed, and the empty-state test uses [].
 type seedService struct {
-	Name     string `json:"name"`
-	URL      string `json:"url"`
-	Icon     string `json:"icon"`
-	Accent   string `json:"accent,omitempty"`
-	Category string `json:"category,omitempty"`
-	Favorite bool   `json:"favorite,omitempty"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Icon        string `json:"icon"`
+	Description string `json:"description,omitempty"`
+	Cover       string `json:"cover,omitempty"`
+	Accent      string `json:"accent,omitempty"`
+	Category    string `json:"category,omitempty"`
+	Favorite    bool   `json:"favorite,omitempty"`
+
+	StartCommand string `json:"startCommand,omitempty"`
+	StopCommand  string `json:"stopCommand,omitempty"`
+	WorkDir      string `json:"workDir,omitempty"`
+
 	Proxy    string `json:"proxy,omitempty"`
 	Target   string `json:"target,omitempty"`
 	Redirect bool   `json:"redirect,omitempty"`

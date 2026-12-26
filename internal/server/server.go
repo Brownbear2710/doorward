@@ -63,6 +63,7 @@ func (s *Server) build(list []services.Service) (http.Handler, error) {
 	mux.Handle("GET /js/", web.Static())
 	mux.HandleFunc("GET /api/services", s.getServices)
 	mux.HandleFunc("PUT /api/services", s.putServices)
+	mux.HandleFunc("POST /api/services/action", s.runServiceAction)
 	mux.HandleFunc("GET /api/health", s.getHealth)
 
 	// services.Validate only accepts unique, literal, non-reserved prefixes, so

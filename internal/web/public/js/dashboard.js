@@ -16,11 +16,19 @@
     window.__doorwardDashboardLoaded = true;
 
     var apiURL = "/api/services";
+    var actionURL = "/api/services/action";
     var reservedPrefixes = ["api", "css", "js"];
     var staleListMessage = "The service list was changed elsewhere. Reload the page and try again.";
     var defaultAccent = "#ffffff";
+    var maxDescriptionLength = 120;
+    var maxCommandLength = 500;
+    var coverMimeTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+    var coverMaxLength = 300 * 1024;
+    var coverWidth = 800;
+    var coverHeight = 400;
 
     function serviceFromTile(tile) {
+        var coverImage = tile.querySelector(".tile-cover img");
         return {
             name: tile.dataset.name || "",
             url: tile.dataset.link || "",
@@ -30,7 +38,11 @@
             favorite: tile.dataset.favorite === "true",
             proxy: tile.dataset.proxy || "",
             target: tile.dataset.target || "",
-            redirect: tile.dataset.redirect === "true"
+            redirect: tile.dataset.redirect === "true",
+            startCommand: tile.dataset.startCommand || "",
+            stopCommand: tile.dataset.stopCommand || "",
+            workDir: tile.dataset.workdir || "",
+            cover: coverImage ? (coverImage.getAttribute("src") || "") : ""
         };
     }
 
@@ -53,7 +65,11 @@
             Boolean(a.favorite) === Boolean(b.favorite) &&
             (a.proxy || "") === (b.proxy || "") &&
             (a.target || "") === (b.target || "") &&
-            Boolean(a.redirect) === Boolean(b.redirect);
+            Boolean(a.redirect) === Boolean(b.redirect) &&
+            (a.startCommand || "") === (b.startCommand || "") &&
+            (a.stopCommand || "") === (b.stopCommand || "") &&
+            (a.workDir || "") === (b.workDir || "") &&
+            (a.cover || "") === (b.cover || "");
     }
 
     function isUsableURL(value) {
@@ -107,6 +123,13 @@
         return "";
     }
 
+    function isValidCover(value) {
+        if (!value || value.length > coverMaxLength) {
+            return false;
+        }
+        return /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
+    }
+
     function validationError(values) {
         if (!values.name) {
             return "Name is required.";
@@ -116,6 +139,24 @@
         }
         if (!isUsableURL(values.url)) {
             return "URL must be absolute (https://host) or a path starting with /.";
+        }
+        if (values.description.length > maxDescriptionLength) {
+            return "Description must be 120 characters or fewer.";
+        }
+        if (values.cover && values.cover.length > coverMaxLength) {
+            return "Cover image is too large. Choose an image under 300 KiB.";
+        }
+        if (values.cover && !isValidCover(values.cover)) {
+            return "Cover image must be a PNG, JPEG, WebP or GIF data URL.";
+        }
+        if (values.startCommand && values.startCommand.length > maxCommandLength) {
+            return "Start command must be 500 characters or fewer.";
+        }
+        if (values.stopCommand && values.stopCommand.length > maxCommandLength) {
+            return "Stop command must be 500 characters or fewer.";
+        }
+        if (values.workDir && !/^(?:[A-Za-z]:[\\/]|[\\/])/.test(values.workDir)) {
+            return "Working directory must be an absolute path.";
         }
         if (!values.icon) {
             return "Choose an icon.";
@@ -149,6 +190,16 @@
             return error;
         }
         return "Something went wrong. Please try again.";
+    }
+
+    // Command output can be long and multi-line; keep a compact one-line
+    // snippet for the run status line.
+    function compactSnippet(text) {
+        var snippet = String(text || "").replace(/\s+/g, " ").trim();
+        if (snippet.length > 160) {
+            return snippet.slice(0, 160) + "…";
+        }
+        return snippet;
     }
 
     // The API documents plain-text errors, so prefer the body and only fall
@@ -209,14 +260,23 @@
         var title = document.getElementById("editor-title");
         var nameInput = document.getElementById("service-name");
         var urlInput = document.getElementById("service-url");
+        var descriptionInput = document.getElementById("service-description");
         var categoryInput = document.getElementById("service-category");
-        var favoriteInput = document.getElementById("service-favorite");
         var categoryOptions = document.getElementById("category-options");
         var iconInput = document.getElementById("service-icon");
         var accentInput = document.getElementById("service-accent");
         var proxyInput = document.getElementById("service-proxy");
         var targetInput = document.getElementById("service-target");
         var redirectInput = document.getElementById("service-redirect");
+        var startCommandInput = document.getElementById("service-start-command");
+        var stopCommandInput = document.getElementById("service-stop-command");
+        var workDirInput = document.getElementById("service-workdir");
+        var coverInput = document.getElementById("service-cover");
+        var coverFile = document.getElementById("service-cover-file");
+        var coverPreview = document.getElementById("service-cover-preview");
+        var coverPreviewImage = document.getElementById("service-cover-preview-image");
+        var coverPick = document.getElementById("service-cover-pick");
+        var coverRemove = document.getElementById("service-cover-remove");
         var preview = document.getElementById("icon-preview");
         var iconChoose = document.getElementById("service-icon-choose");
         var iconName = document.getElementById("icon-name");
@@ -227,48 +287,64 @@
         var statusLine = document.getElementById("editor-status");
         var saveButton = document.getElementById("service-save");
         var cancelButton = document.getElementById("service-cancel");
-        var addButton = document.getElementById("add-service");
-        var editToggle = document.getElementById("edit-toggle");
         var filterInput = document.getElementById("service-filter");
-        var filterStatus = document.getElementById("filter-status");
         var filterEmpty = document.getElementById("filter-empty");
         var reorderStatus = document.getElementById("reorder-status");
+        var reorderDone = document.getElementById("reorder-done");
+        // The run status line is optional: an empty dashboard has no tiles to
+        // start or stop, so the toolbar may be absent.
+        var runStatus = document.getElementById("run-status");
+        // Sidebar counts and the Home lab summary are optional too, so the
+        // script still runs on the empty dashboard and on partial markup.
+        var countAll = document.getElementById("count-all");
+        var countFavorites = document.getElementById("count-favorites");
+        var homeCard = document.getElementById("home-card");
+        var homeDonut = document.getElementById("home-donut");
+        var homeOnline = document.getElementById("home-online");
+        var homeStatus = document.getElementById("home-status");
+        var homeDetail = document.getElementById("home-detail");
+        var homeProxied = document.getElementById("home-proxied");
+        var homeCategories = document.getElementById("home-categories");
+        var homeFavorites = document.getElementById("home-favorites");
         var navToggle = document.getElementById("nav-toggle");
         var sidebar = document.getElementById("dashboard-sidebar");
         var navClose = document.getElementById("nav-close");
         var navBackdrop = document.getElementById("nav-backdrop");
         var categoryList = document.getElementById("category-list");
         var categoryHeading = document.getElementById("category-heading");
-        var densityToggle = document.getElementById("density-toggle");
         var clock = document.getElementById("clock");
         var shortcutsHelp = document.getElementById("shortcuts-help");
         var shortcutsDialog = document.getElementById("shortcuts-dialog");
         var shortcutsClose = document.getElementById("shortcuts-close");
-        var recentStrip = document.getElementById("recent-strip");
-        var recentLinks = document.getElementById("recent-links");
-        // The copy status line is optional: an empty dashboard has no tiles to
-        // copy, so it may be absent.
-        var copyStatus = document.getElementById("copy-status");
         var confirmDialog = document.getElementById("confirm-dialog");
         var confirmTitle = document.getElementById("confirm-title");
         var confirmMessage = document.getElementById("confirm-message");
         var confirmStatus = document.getElementById("confirm-status");
         var confirmCancel = document.getElementById("confirm-cancel");
         var confirmRemove = document.getElementById("confirm-remove");
+        var main = document.getElementById("dashboard-main");
+        var contextMenu = document.getElementById("context-menu");
+        var contextItems = contextMenu
+            ? contextMenu.querySelectorAll(".context-menu-item")
+            : null;
 
         // The script may be loaded on pages without the dashboard or editor.
-        if (!grid || !dialog || !form || !title || !nameInput || !urlInput ||
-            !categoryInput || !favoriteInput || !categoryOptions ||
-            !iconInput || !accentInput || !proxyInput || !targetInput || !redirectInput || !preview || !iconChoose ||
+        if (!grid || !dialog || !form || !title || !nameInput || !urlInput || !descriptionInput ||
+            !categoryInput || !categoryOptions ||
+            !iconInput || !accentInput || !proxyInput || !targetInput || !redirectInput ||
+            !startCommandInput || !stopCommandInput || !workDirInput ||
+            !coverInput || !coverFile || !coverPreview || !coverPreviewImage || !coverPick || !coverRemove ||
+            !preview || !iconChoose ||
             !iconName || !iconPicker || !iconSearch || !iconList || !iconEmpty ||
-            !statusLine || !saveButton || !cancelButton || !addButton || !editToggle ||
+            !statusLine || !saveButton || !cancelButton ||
             !confirmDialog || !confirmTitle || !confirmMessage || !confirmStatus ||
-            !confirmCancel || !confirmRemove) {
+            !confirmCancel || !confirmRemove ||
+            !main || !contextMenu || !contextItems || !reorderDone) {
             return;
         }
         // The filter bar is absent on an empty dashboard, but when it is present
-        // its status and empty-state elements must be too.
-        if (filterInput && (!filterStatus || !filterEmpty)) {
+        // its empty-state element must be too.
+        if (filterInput && !filterEmpty) {
             return;
         }
 
@@ -276,6 +352,7 @@
         // dashboard has nothing to check, and a failed poll keeps the dots.
         var healthURL = "/api/health";
         var healthIntervalMs = 30000;
+        var healthLoaded = false;
 
         function normalizeHealth(value) {
             return value === "up" || value === "down" ? value : "unknown";
@@ -285,12 +362,171 @@
             return JSON.stringify([name || "", url || "", proxy || ""]);
         }
 
+        function setSummaryText(element, text) {
+            if (element) {
+                element.textContent = text;
+            }
+        }
+
+        // Counts are always taken from the rendered tiles, never from the
+        // active filter, so they describe the whole dashboard.
+        function updateSidebarCounts() {
+            var tiles = grid.querySelectorAll(".tile");
+            var favorites = 0;
+            var proxied = 0;
+            for (var i = 0; i < tiles.length; i++) {
+                if (tiles[i].dataset.favorite === "true") {
+                    favorites++;
+                }
+                if ((tiles[i].dataset.proxy || "").trim() !== "") {
+                    proxied++;
+                }
+            }
+            setSummaryText(countAll, String(tiles.length));
+            setSummaryText(countFavorites, String(favorites));
+            setSummaryText(homeProxied, String(proxied));
+            setSummaryText(homeCategories, String(tileCategories().length));
+            setSummaryText(homeFavorites, String(favorites));
+        }
+
+        // The Home lab card summarizes all tiles. The checking
+        // (loaded=false, failed=false) and first-failure states show neutral
+        // copy until a health refresh succeeds at least once.
+        function updateHealthSummary(loaded, failed) {
+            updateSidebarCounts();
+            var tiles = grid.querySelectorAll(".tile");
+            var total = tiles.length;
+            var up = 0;
+            var down = 0;
+            var unknown = 0;
+            var proxied = 0;
+            for (var i = 0; i < tiles.length; i++) {
+                var tile = tiles[i];
+                if ((tile.dataset.proxy || "").trim() !== "") {
+                    proxied++;
+                }
+                if (!loaded) {
+                    continue;
+                }
+                var dot = tile.querySelector(".tile-health");
+                var status = dot ? normalizeHealth(dot.dataset.health) : "unknown";
+                if (status === "up") {
+                    up++;
+                } else if (status === "down") {
+                    down++;
+                } else {
+                    unknown++;
+                }
+            }
+
+            if (!loaded) {
+                if (homeDonut) {
+                    homeDonut.style.setProperty("--home-up-pct", "0%");
+                    homeDonut.style.setProperty("--home-down-end", "0%");
+                }
+                setSummaryText(homeOnline, "–");
+                if (failed) {
+                    setSummaryText(homeStatus, "Health unavailable");
+                    setSummaryText(homeDetail, "Health check failed.");
+                    if (homeDonut) {
+                        homeDonut.setAttribute("aria-label", "Service health unavailable");
+                    }
+                } else {
+                    setSummaryText(homeStatus, "Checking services…");
+                    setSummaryText(homeDetail, "Running health checks.");
+                    if (homeDonut) {
+                        homeDonut.setAttribute("aria-label", "Service health pending");
+                    }
+                }
+                return;
+            }
+
+            var upPct = total ? (up / total) * 100 : 0;
+            var downEndPct = total ? ((up + down) / total) * 100 : 0;
+            if (homeDonut) {
+                homeDonut.style.setProperty("--home-up-pct", upPct + "%");
+                homeDonut.style.setProperty("--home-down-end", downEndPct + "%");
+                homeDonut.setAttribute("aria-label", up + " of " + total + " services online");
+            }
+            setSummaryText(homeOnline, up + "/" + total);
+
+            var statusText;
+            var detailText;
+            if (total > 0 && up === total) {
+                statusText = "All systems nominal";
+                detailText = proxied === total
+                    ? "Every proxied service answered its last health check."
+                    : "Every service answered its last health check.";
+            } else if (down > 0) {
+                statusText = "Some services need attention";
+                detailText = (down === 1 ? "1 service offline" : down + " services offline") +
+                    (unknown > 0 ? " · " + unknown + " unknown" : "");
+            } else if (up === 0 && down === 0) {
+                statusText = "Health unknown";
+                detailText = "No service answered its health check.";
+            } else {
+                statusText = "Health check incomplete";
+                detailText = unknown === 1 ? "1 service unknown" : unknown + " services unknown";
+            }
+            setSummaryText(homeStatus, statusText);
+            setSummaryText(homeDetail, detailText);
+        }
+
+        // The single run button mirrors the tile's running state: it offers
+        // Stop while the service is up and Start while it is down, and hides
+        // itself when the corresponding command is not configured.
+        function applyRunState(tile, running) {
+            var button = tile.querySelector(".tile-run-button");
+            if (!button) {
+                return;
+            }
+            var name = tile.dataset.name || "";
+            var startCommand = tile.dataset.startCommand || "";
+            var stopCommand = tile.dataset.stopCommand || "";
+            var label = button.querySelector(".tile-run-label");
+            if (running) {
+                if (!stopCommand) {
+                    button.hidden = true;
+                    return;
+                }
+                button.hidden = false;
+                button.dataset.action = "stop";
+                button.setAttribute("aria-label", "Stop " + name);
+                button.title = "Stop";
+                if (label) {
+                    label.textContent = "Stop";
+                }
+            } else {
+                if (!startCommand) {
+                    button.hidden = true;
+                    return;
+                }
+                button.hidden = false;
+                button.dataset.action = "start";
+                button.setAttribute("aria-label", "Start " + name);
+                button.title = "Start";
+                if (label) {
+                    label.textContent = "Start";
+                }
+            }
+        }
+
         function setTileHealth(tile, dot, status) {
             var label = status === "up" ? "Online" : (status === "down" ? "Offline" : "Health unknown");
+            var shortLabel = status === "up" ? "Online" : (status === "down" ? "Offline" : "Unknown");
             var name = tile.dataset.name || "Service";
             dot.dataset.health = status;
             dot.setAttribute("aria-label", name + ": " + label);
             dot.title = label;
+            var visibleLabel = dot.querySelector(".tile-health-label");
+            if (visibleLabel) {
+                visibleLabel.textContent = shortLabel;
+            }
+            if (status === "up") {
+                applyRunState(tile, true);
+            } else if (status === "down") {
+                applyRunState(tile, false);
+            }
         }
 
         async function refreshHealth() {
@@ -298,17 +534,18 @@
                 return;
             }
 
+            var success = false;
             try {
                 var response = await fetch(healthURL, {
                     headers: { "Accept": "application/json" },
                     cache: "no-store"
                 });
                 if (!response.ok) {
-                    return;
+                    throw new Error("Health check failed");
                 }
                 var entries = await response.json();
                 if (!Array.isArray(entries)) {
-                    return;
+                    throw new Error("Health check failed");
                 }
 
                 var lookup = Object.create(null);
@@ -332,28 +569,43 @@
                         continue;
                     }
                     setTileHealth(tile, dot, normalizeHealth(match.status));
+                    var checked = tile.querySelector(".tile-checked-text");
+                    if (checked) {
+                        checked.textContent = "Checked just now";
+                    }
                 }
+                success = true;
             } catch (err) {
                 // The health endpoint is optional: keep the last known dots.
+                success = false;
+            }
+
+            if (success) {
+                healthLoaded = true;
+                updateHealthSummary(true);
+            } else if (!healthLoaded) {
+                updateHealthSummary(false, true);
             }
         }
 
         var state = {
-            mode: null,       // "add" or "edit"
-            editTarget: null, // the API record being edited, for stale checks
-            editing: false,   // the global view-only / edit toggle
-            ready: false,     // false while an edit is still loading its values
-            busy: false       // a fetch or PUT is in flight
+            mode: null,                // "add" or "edit"
+            editTarget: null,          // the API record being edited, for stale checks
+            ready: false,              // false while an edit is still loading its values
+            busy: false,               // a fetch or PUT is in flight
+            favorite: false,           // stored favourite preserved while editing
+            favoriteBusy: false,       // a star toggle PUT is in flight
+            reorderMode: false,        // drag handles and keyboard reorder visible
+            contextTargetTile: null,   // tile whose context menu is open
+            contextOpen: false,        // the dashboard context menu is visible
+            contextReturnFocus: null   // element to focus when the menu closes
         };
 
         // The nav filter and the text query are deliberately separate: the
-        // query refines whichever view (all, recent, favourites, category) is
-        // active. Sync both into applyFilter instead of rewriting the input.
+        // query refines whichever view (all, favourites, category) is active.
+        // Sync both into applyFilter instead of rewriting the input.
         var activeFilter = { type: "all", value: "" };
         var navOpen = false;
-        var recentStorageKey = "doorward.recent.v1";
-        var densityStorageKey = "doorward.density";
-        var recentLimit = 6;
         var mobileNavQuery = typeof window.matchMedia === "function"
             ? window.matchMedia("(max-width: 900px)")
             : null;
@@ -364,114 +616,9 @@
                 (shortcutsDialog && shortcutsDialog.open));
         }
 
-        function readStorage(key) {
-            try {
-                return window.localStorage.getItem(key);
-            } catch (err) {
-                return null;
-            }
-        }
-
-        function writeStorage(key, value) {
-            try {
-                window.localStorage.setItem(key, value);
-            } catch (err) {
-                // Storage can be disabled; the rest of the dashboard still works.
-            }
-        }
-
-        // Recents are cosmetic and same-origin data. Read defensively so a
-        // malformed or stale storage value can never break the dashboard.
-        function readRecents() {
-            var raw = readStorage(recentStorageKey);
-            if (!raw) {
-                return [];
-            }
-            var parsed;
-            try {
-                parsed = JSON.parse(raw);
-            } catch (err) {
-                return [];
-            }
-            if (!Array.isArray(parsed)) {
-                return [];
-            }
-            var recents = [];
-            var seen = Object.create(null);
-            for (var i = 0; i < parsed.length && recents.length < recentLimit; i++) {
-                var entry = parsed[i];
-                if (!entry || typeof entry !== "object") {
-                    continue;
-                }
-                var url = typeof entry.url === "string" ? entry.url : "";
-                if (!url || seen[url]) {
-                    continue;
-                }
-                seen[url] = true;
-                var name = typeof entry.name === "string" && entry.name ? entry.name : url;
-                recents.push({ name: name, url: url });
-            }
-            return recents;
-        }
-
-        function recentURLs() {
-            var recents = readRecents();
-            var urls = Object.create(null);
-            for (var i = 0; i < recents.length; i++) {
-                urls[recents[i].url] = true;
-            }
-            return urls;
-        }
-
-        function renderRecents(recents) {
-            if (!recentStrip || !recentLinks) {
-                return;
-            }
-            recentLinks.textContent = "";
-            // Recents point at tiles on this page. An empty dashboard must not
-            // surface chips for services that are no longer rendered; the
-            // stored entries stay put so they return with the services.
-            if (!grid.querySelector(".tile")) {
-                recentStrip.hidden = true;
-                return;
-            }
-            if (!recents.length) {
-                recentStrip.hidden = true;
-                return;
-            }
-            for (var i = 0; i < recents.length; i++) {
-                var link = document.createElement("a");
-                link.className = "recent-link";
-                link.href = recents[i].url;
-                link.textContent = recents[i].name;
-                // Keep the raw link for re-recording; the href property resolves
-                // relative URLs against the dashboard.
-                link.dataset.name = recents[i].name;
-                link.dataset.url = recents[i].url;
-                recentLinks.appendChild(link);
-            }
-            recentStrip.hidden = false;
-        }
-
-        function recordRecent(name, url) {
-            url = String(url || "");
-            if (!url) {
-                return;
-            }
-            var recents = readRecents();
-            var next = [{ name: String(name || url), url: url }];
-            for (var i = 0; i < recents.length && next.length < recentLimit; i++) {
-                if (recents[i].url !== url) {
-                    next.push(recents[i]);
-                }
-            }
-            writeStorage(recentStorageKey, JSON.stringify(next));
-            renderRecents(next);
-        }
-
         function navFilterMatches(button) {
             var filter = button.dataset.filter || "";
-            if (filter === "all" || filter === "recent" || filter === "favorite") {
+            if (filter === "all" || filter === "favorite") {
                 return activeFilter.type === filter;
             }
             if (button.dataset.category !== undefined) {
@@ -522,12 +669,46 @@
             var categories = tileCategories();
             if (categoryList) {
                 categoryList.textContent = "";
+                var tiles = grid.querySelectorAll(".tile");
                 for (var i = 0; i < categories.length; i++) {
+                    var count = 0;
+                    var firstIcon = "";
+                    for (var t = 0; t < tiles.length; t++) {
+                        if ((tiles[t].dataset.category || "").trim() !== categories[i]) {
+                            continue;
+                        }
+                        if (count === 0) {
+                            firstIcon = tiles[t].dataset.iconClass || "";
+                        }
+                        count++;
+                    }
+
                     var button = document.createElement("button");
                     button.type = "button";
                     button.className = "nav-filter nav-category";
                     button.dataset.category = categories[i];
-                    button.textContent = categories[i];
+
+                    var left = document.createElement("span");
+                    left.className = "nav-left";
+                    var ico = document.createElement("span");
+                    ico.className = "nav-ico";
+                    ico.setAttribute("aria-hidden", "true");
+                    var glyph = document.createElement("i");
+                    glyph.className = firstIcon;
+                    glyph.setAttribute("aria-hidden", "true");
+                    ico.appendChild(glyph);
+                    var label = document.createElement("span");
+                    label.className = "nav-label";
+                    label.textContent = categories[i];
+                    left.appendChild(ico);
+                    left.appendChild(label);
+
+                    var countEl = document.createElement("span");
+                    countEl.className = "nav-count";
+                    countEl.textContent = String(count);
+
+                    button.appendChild(left);
+                    button.appendChild(countEl);
                     categoryList.appendChild(button);
                 }
                 categoryList.hidden = categories.length === 0;
@@ -545,6 +726,7 @@
                 }
             }
             syncNavCurrent();
+            updateSidebarCounts();
         }
 
         function navFocusable() {
@@ -618,7 +800,7 @@
         }
 
         function trapNavFocus(event) {
-            if (!navOpen || anyDialogOpen()) {
+            if (event.defaultPrevented || !navOpen || anyDialogOpen()) {
                 return;
             }
             if (event.key === "Escape") {
@@ -645,18 +827,6 @@
             } else if (active === last || !sidebar.contains(active)) {
                 event.preventDefault();
                 first.focus();
-            }
-        }
-
-        function applyDensity(compact) {
-            document.body.classList.toggle("is-compact", compact);
-            if (!densityToggle) {
-                return;
-            }
-            densityToggle.setAttribute("aria-pressed", compact ? "true" : "false");
-            var label = densityToggle.querySelector(".density-label");
-            if (label) {
-                label.textContent = compact ? "Comfortable" : "Compact";
             }
         }
 
@@ -729,15 +899,143 @@
             keyboardMoved: false
         };
 
-        // View-only is the default: the global toggle is the only thing that
-        // reveals the add tile and the per-tile controls. It is never persisted,
-        // so every save reload lands back in view-only mode.
-        function setEditing(on) {
-            state.editing = Boolean(on);
-            document.body.classList.toggle("is-editing", state.editing);
-            editToggle.setAttribute("aria-pressed", state.editing ? "true" : "false");
-            editToggle.textContent = state.editing ? "Done" : "Edit";
-            addButton.hidden = !state.editing;
+        // Reorder mode reveals the drag handles and hides the top pills; it is
+        // entered from the context menu and left with the Done button or Escape.
+        function setReorderMode(on) {
+            var activeBefore = document.activeElement;
+            var focusWasInReorder = activeBefore === reorderDone ||
+                Boolean(activeBefore && activeBefore.classList &&
+                    activeBefore.classList.contains("tile-handle") &&
+                    grid.contains(activeBefore));
+            state.reorderMode = Boolean(on);
+            document.body.classList.toggle("is-reorder-mode", state.reorderMode);
+            reorderDone.hidden = !state.reorderMode;
+            if (state.reorderMode) {
+                setReorderStatus("Drag a tile handle to reorder, or focus a handle and use the arrow keys.", "info");
+                // Focus after the reorder-mode class has been applied so the
+                // now-visible handle can actually take focus.
+                var focusFirstHandle = function () {
+                    var handle = grid.querySelector(".tile-handle");
+                    if (handle) {
+                        handle.focus({ preventScroll: true });
+                    }
+                };
+                if (typeof window.requestAnimationFrame === "function") {
+                    window.requestAnimationFrame(function () {
+                        window.requestAnimationFrame(focusFirstHandle);
+                    });
+                } else {
+                    window.setTimeout(focusFirstHandle, 0);
+                }
+            } else {
+                setReorderStatus("");
+                if (focusWasInReorder) {
+                    var firstLink = grid.querySelector(".tile a.btn");
+                    if (firstLink) {
+                        firstLink.focus({ preventScroll: true });
+                    } else {
+                        grid.focus({ preventScroll: true });
+                    }
+                }
+            }
+        }
+
+        function contextItem(action) {
+            if (!contextItems) {
+                return null;
+            }
+            for (var i = 0; i < contextItems.length; i++) {
+                if (contextItems[i].dataset.contextAction === action) {
+                    return contextItems[i];
+                }
+            }
+            return null;
+        }
+
+        function visibleContextItems() {
+            var items = [];
+            if (!contextItems) {
+                return items;
+            }
+            for (var i = 0; i < contextItems.length; i++) {
+                if (!contextItems[i].hidden && !contextItems[i].disabled) {
+                    items.push(contextItems[i]);
+                }
+            }
+            return items;
+        }
+
+        function openContextMenu(x, y, tile) {
+            if (!contextMenu || anyDialogOpen() || reorder.tile) {
+                return;
+            }
+            var tileMenu = Boolean(tile);
+            var addItem = contextItem("add");
+            var reorderItem = contextItem("reorder");
+            var editItem = contextItem("edit");
+            var removeItem = contextItem("remove");
+            state.contextTargetTile = tile || null;
+            state.contextReturnFocus = document.activeElement;
+            if (tileMenu) {
+                if (addItem) {
+                    addItem.hidden = true;
+                }
+                if (reorderItem) {
+                    reorderItem.hidden = true;
+                }
+                if (editItem) {
+                    editItem.hidden = false;
+                }
+                if (removeItem) {
+                    removeItem.hidden = false;
+                }
+                contextMenu.setAttribute("aria-label", "Tile actions");
+            } else {
+                var hasTiles = Boolean(grid.querySelector(".tile"));
+                if (editItem) {
+                    editItem.hidden = true;
+                }
+                if (removeItem) {
+                    removeItem.hidden = true;
+                }
+                if (addItem) {
+                    addItem.hidden = false;
+                }
+                if (reorderItem) {
+                    reorderItem.hidden = !hasTiles || state.reorderMode;
+                }
+                contextMenu.setAttribute("aria-label", "Dashboard actions");
+            }
+
+            contextMenu.hidden = false;
+            state.contextOpen = true;
+            var width = contextMenu.offsetWidth;
+            var height = contextMenu.offsetHeight;
+            var viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0;
+            var viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+            var maxLeft = Math.max(8, viewportWidth - width - 8);
+            var maxTop = Math.max(8, viewportHeight - height - 8);
+            contextMenu.style.left = Math.max(8, Math.min(x, maxLeft)) + "px";
+            contextMenu.style.top = Math.max(8, Math.min(y, maxTop)) + "px";
+            var items = visibleContextItems();
+            if (items.length) {
+                items[0].focus();
+            }
+        }
+
+        function closeContextMenu(restoreFocus) {
+            if (!contextMenu) {
+                return;
+            }
+            contextMenu.hidden = true;
+            var target = state.contextReturnFocus;
+            state.contextTargetTile = null;
+            state.contextOpen = false;
+            state.contextReturnFocus = null;
+            if (restoreFocus && target && typeof target.focus === "function" &&
+                document.contains(target)) {
+                target.focus();
+            }
         }
 
         var removal = {
@@ -947,12 +1245,11 @@
         }
 
         function applyFilter() {
-            if (!filterInput || !filterStatus || !filterEmpty) {
+            if (!filterInput || !filterEmpty) {
                 return;
             }
             var query = filterInput.value.trim();
             var terms = query ? query.toLowerCase().split(/\s+/) : [];
-            var recentMatches = activeFilter.type === "recent" ? recentURLs() : null;
             var tiles = grid.querySelectorAll(".tile");
             var matches = 0;
 
@@ -969,9 +1266,7 @@
                     }
                 }
                 if (visible) {
-                    if (activeFilter.type === "recent") {
-                        visible = Boolean(recentMatches[tile.dataset.link || ""]);
-                    } else if (activeFilter.type === "favorite") {
+                    if (activeFilter.type === "favorite") {
                         visible = tile.dataset.favorite === "true";
                     } else if (activeFilter.type === "category") {
                         visible = (tile.dataset.category || "").trim() === activeFilter.value;
@@ -984,9 +1279,6 @@
             }
 
             var filtering = terms.length > 0 || activeFilter.type !== "all";
-            filterStatus.textContent = filtering
-                ? matches + " of " + tiles.length + " services"
-                : "";
             if (filtering && matches === 0) {
                 filterEmpty.textContent = terms.length
                     ? 'No services match "' + query + '".'
@@ -1033,11 +1325,10 @@
             return true;
         }
 
-        // The add tile is always last, so re-inserting each snapshot tile in
-        // front of it rebuilds the original order.
+        // Appending each snapshot tile in order rebuilds the original order.
         function restoreTileOrder(originalTiles) {
             for (var i = 0; i < originalTiles.length; i++) {
-                grid.insertBefore(originalTiles[i], addButton);
+                grid.appendChild(originalTiles[i]);
             }
         }
 
@@ -1047,6 +1338,129 @@
             }
             reorderStatus.textContent = text || "";
             reorderStatus.dataset.tone = text ? (tone || "error") : "info";
+        }
+
+        function setRunStatus(text, tone) {
+            if (!runStatus) {
+                return;
+            }
+            runStatus.textContent = text || "";
+            runStatus.dataset.tone = text ? (tone || "error") : "info";
+        }
+
+        function applyFavoriteState(tile, favorite) {
+            var on = Boolean(favorite);
+            var name = tile.dataset.name || "";
+            tile.dataset.favorite = on ? "true" : "false";
+            var button = tile.querySelector(".tile-favorite");
+            if (!button) {
+                return;
+            }
+            button.setAttribute("aria-pressed", on ? "true" : "false");
+            button.setAttribute("aria-label",
+                on ? "Remove " + name + " from favourites" : "Add " + name + " to favourites");
+            button.title = on ? "Remove from favourites" : "Add to favourites";
+        }
+
+        // Toggling a star is view-mode behaviour: save the list, then update
+        // the tile, counts and active filter in place without reloading.
+        async function toggleFavorite(tile, button) {
+            if (state.favoriteBusy || state.busy) {
+                return;
+            }
+            state.favoriteBusy = true;
+            button.disabled = true;
+            var name = tile.dataset.name || "";
+            try {
+                var services = await loadServices();
+                var index = findServiceIndex(services, serviceFromTile(tile));
+                if (index < 0) {
+                    throw new Error("This service was changed or removed elsewhere. Reload the page and try again.");
+                }
+                var next = !Boolean(services[index].favorite);
+                services[index].favorite = next;
+                await putServices(services);
+                applyFavoriteState(tile, next);
+                updateSidebarCounts();
+                applyFilter();
+                setRunStatus(next
+                    ? "Added " + name + " to favourites."
+                    : "Removed " + name + " from favourites.", "info");
+            } catch (err) {
+                setRunStatus(errorMessage(err), "error");
+            } finally {
+                button.disabled = false;
+                state.favoriteBusy = false;
+            }
+        }
+
+        // The run toggle is a view-mode control. Only the buttons on the
+        // clicked tile are disabled while its request is in flight.
+        async function runServiceAction(tile, action) {
+            var buttons = tile.querySelectorAll(".tile-run-button");
+            var i;
+            for (i = 0; i < buttons.length; i++) {
+                if (buttons[i].disabled) {
+                    return;
+                }
+            }
+            var name = tile.dataset.name || "";
+            var verb = action === "start" ? "Start" : "Stop";
+            for (i = 0; i < buttons.length; i++) {
+                buttons[i].disabled = true;
+            }
+            setRunStatus((action === "start" ? "Starting " : "Stopping ") + name + "…", "info");
+            try {
+                var response = await fetch(actionURL, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Accept": "application/json"
+                    },
+                    body: JSON.stringify({ name: name, action: action })
+                });
+                if (!response.ok) {
+                    throw new Error(await responseError(response, verb + " failed"));
+                }
+                var result = null;
+                try {
+                    result = await response.json();
+                } catch (err) {
+                    result = null;
+                }
+                if (!result || typeof result !== "object") {
+                    result = {};
+                }
+                var output = typeof result.output === "string" ? result.output : "";
+                var exitCode = typeof result.exitCode === "number" && isFinite(result.exitCode)
+                    ? result.exitCode
+                    : 0;
+                var timedOut = result.timedOut === true;
+                var snippet = compactSnippet(output);
+                if (timedOut) {
+                    setRunStatus((action === "start" ? "Started " : "Stopped ") + name +
+                        " (command still running).", "info");
+                } else if (exitCode !== 0) {
+                    setRunStatus(verb + " failed (exit " + exitCode + ")" +
+                        (snippet ? ": " + snippet : "."), "error");
+                } else {
+                    setRunStatus((action === "start" ? "Started " : "Stopped ") + name + ".", "info");
+                }
+                // Optimistically mirror the action that just succeeded; a
+                // timed-out start is still running, so it counts as started.
+                if (exitCode === 0) {
+                    applyRunState(tile, action === "start");
+                } else if (timedOut && action === "start") {
+                    applyRunState(tile, true);
+                }
+            } catch (err) {
+                setRunStatus(errorMessage(err), "error");
+            } finally {
+                for (i = 0; i < buttons.length; i++) {
+                    buttons[i].disabled = false;
+                }
+                refreshHealth();
+            }
         }
 
         // Reordering saves the whole list, like the editor. Fetching the list
@@ -1110,6 +1524,9 @@
             ghost.removeAttribute("data-proxy");
             ghost.removeAttribute("data-target");
             ghost.removeAttribute("data-redirect");
+            ghost.removeAttribute("data-start-command");
+            ghost.removeAttribute("data-stop-command");
+            ghost.removeAttribute("data-workdir");
             ghost.setAttribute("aria-hidden", "true");
             var focusable = ghost.querySelectorAll("a, button");
             for (var i = 0; i < focusable.length; i++) {
@@ -1188,15 +1605,16 @@
             var rect = target.getBoundingClientRect();
             var before = x < rect.left + rect.width / 2;
             var reference = before ? target : target.nextElementSibling;
-            if (!reference) {
-                reference = addButton;
-            }
             // The tile is already directly after the target: this is a no-op,
             // not a request to append it at the end of the grid.
             if (reference === reorder.tile) {
                 return;
             }
-            grid.insertBefore(reorder.tile, reference);
+            if (reference) {
+                grid.insertBefore(reorder.tile, reference);
+            } else {
+                grid.appendChild(reorder.tile);
+            }
         }
 
         // Pointer events instead of HTML5 drag: they work with touch and let
@@ -1205,7 +1623,7 @@
             var handle = event.target && event.target.closest
                 ? event.target.closest(".tile-handle")
                 : null;
-            if (!handle || !grid.contains(handle) || !state.editing || state.busy) {
+            if (!handle || !grid.contains(handle) || !state.reorderMode || state.busy) {
                 return;
             }
             if (event.isPrimary === false) {
@@ -1287,7 +1705,7 @@
             var handle = event.target && event.target.closest
                 ? event.target.closest(".tile-handle")
                 : null;
-            if (!handle || !grid.contains(handle) || !state.editing || state.busy) {
+            if (!handle || !grid.contains(handle) || !state.reorderMode || state.busy) {
                 return;
             }
             var delta = 0;
@@ -1314,10 +1732,14 @@
                 reorder.keyboardOriginal = tiles.slice();
             }
             var reference = delta < 0 ? tiles[nextIndex] : tiles[nextIndex].nextElementSibling;
-            if (!reference || reference === tile) {
-                reference = addButton;
+            if (reference === tile) {
+                return;
             }
-            grid.insertBefore(tile, reference);
+            if (reference) {
+                grid.insertBefore(tile, reference);
+            } else {
+                grid.appendChild(tile);
+            }
             reorder.keyboardMoved = true;
             if (document.activeElement !== handle) {
                 handle.focus();
@@ -1364,8 +1786,11 @@
         function setBusy(busy, message) {
             state.busy = busy;
             dialog.classList.toggle("is-busy", busy);
-            addButton.disabled = busy;
+            reorderDone.disabled = busy;
             iconChoose.disabled = busy;
+            coverFile.disabled = busy;
+            coverPick.disabled = busy;
+            coverRemove.disabled = busy;
             if (busy) {
                 closePicker();
             }
@@ -1384,6 +1809,115 @@
             preview.className = icon ? "editor-preview-icon " + icon : "editor-preview-icon";
             preview.style.color = accentInput.value || defaultAccent;
             iconName.textContent = iconLabel(icon);
+        }
+
+        function syncCoverPreview() {
+            var cover = coverInput.value.trim();
+            if (cover) {
+                coverPreviewImage.src = cover;
+                coverPreview.hidden = false;
+                coverRemove.hidden = false;
+                coverPick.textContent = "Change image";
+            } else {
+                coverPreviewImage.removeAttribute("src");
+                coverPreview.hidden = true;
+                coverRemove.hidden = true;
+                coverPick.textContent = "Choose image";
+            }
+        }
+
+        function coverLoadError() {
+            return new Error("Could not read that image. Choose a PNG, JPEG, WebP or GIF file.");
+        }
+
+        function loadCoverImage(file) {
+            return new Promise(function (resolve, reject) {
+                if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+                    reject(coverLoadError());
+                    return;
+                }
+                var objectURL = URL.createObjectURL(file);
+                var image = new Image();
+                image.onload = function () {
+                    URL.revokeObjectURL(objectURL);
+                    resolve(image);
+                };
+                image.onerror = function () {
+                    URL.revokeObjectURL(objectURL);
+                    reject(coverLoadError());
+                };
+                image.src = objectURL;
+            });
+        }
+
+        function coverCrop(image) {
+            var width = image.naturalWidth || image.width || 1;
+            var height = image.naturalHeight || image.height || 1;
+            var targetRatio = coverWidth / coverHeight;
+            var sourceRatio = width / height;
+            var sw;
+            var sh;
+            if (sourceRatio > targetRatio) {
+                sh = height;
+                sw = height * targetRatio;
+            } else {
+                sw = width;
+                sh = width / targetRatio;
+            }
+            return {
+                x: Math.max(0, (width - sw) / 2),
+                y: Math.max(0, (height - sh) / 2),
+                width: Math.max(1, sw),
+                height: Math.max(1, sh)
+            };
+        }
+
+        function encodeCover(image, quality) {
+            var canvas = document.createElement("canvas");
+            canvas.width = coverWidth;
+            canvas.height = coverHeight;
+            var context = canvas.getContext("2d");
+            if (!context) {
+                return "";
+            }
+            var crop = coverCrop(image);
+            context.drawImage(image, crop.x, crop.y, crop.width, crop.height, 0, 0, coverWidth, coverHeight);
+            var data = canvas.toDataURL("image/webp", quality);
+            if (data.indexOf("data:image/webp;base64,") !== 0) {
+                data = canvas.toDataURL("image/jpeg", quality);
+            }
+            return data;
+        }
+
+        async function processCoverFile(file) {
+            if (!file) {
+                return;
+            }
+            if (coverMimeTypes.indexOf(file.type) < 0) {
+                setStatus("Choose a PNG, JPEG, WebP or GIF image.", "error");
+                return;
+            }
+            setBusy(true, "Preparing cover image…");
+            try {
+                var image = await loadCoverImage(file);
+                var cover = encodeCover(image, 0.82);
+                if (cover.length > coverMaxLength) {
+                    cover = encodeCover(image, 0.60);
+                }
+                if (cover.length > coverMaxLength) {
+                    throw new Error("That image is too large even after compression. Choose a smaller image.");
+                }
+                if (!isValidCover(cover)) {
+                    throw new Error("Could not compress that image. Choose a PNG, JPEG, WebP or GIF file.");
+                }
+                coverInput.value = cover;
+                setStatus("", "info");
+                syncCoverPreview();
+            } catch (err) {
+                setStatus(errorMessage(err), "error");
+            } finally {
+                setBusy(false);
+            }
         }
 
         // A blank URL is only valid when the prefix supplies the default, so
@@ -1406,13 +1940,18 @@
             var values = {
                 name: nameInput.value.trim(),
                 url: urlInput.value.trim(),
+                description: descriptionInput.value.trim(),
                 category: categoryInput.value.trim(),
-                favorite: favoriteInput.checked,
+                favorite: Boolean(state.favorite),
                 icon: iconInput.value.trim(),
                 accent: accentInput.value.trim() || defaultAccent,
                 proxy: proxyInput.value.trim(),
                 target: targetInput.value.trim(),
-                redirect: redirectInput.checked
+                redirect: redirectInput.checked,
+                startCommand: startCommandInput.value.trim(),
+                stopCommand: stopCommandInput.value.trim(),
+                workDir: workDirInput.value.trim(),
+                cover: coverInput.value.trim()
             };
             // A proxy prefix is a usable dashboard URL on its own.
             if (!values.url && values.proxy) {
@@ -1431,11 +1970,17 @@
             }
             // Optional metadata is omitted when unset so existing service
             // records stay as small as they were before these fields existed.
+            if (values.description) {
+                service.description = values.description;
+            }
             if (values.category) {
                 service.category = values.category;
             }
             if (values.favorite) {
                 service.favorite = true;
+            }
+            if (values.cover) {
+                service.cover = values.cover;
             }
             // The API rejects one proxy field without the other, and empty keys
             // should be omitted from the persisted list.
@@ -1446,25 +1991,47 @@
                     service.redirect = true;
                 }
             }
+            // Start/stop commands and their working directory are optional;
+            // omit them when empty so existing records stay unchanged.
+            if (values.startCommand) {
+                service.startCommand = values.startCommand;
+            }
+            if (values.stopCommand) {
+                service.stopCommand = values.stopCommand;
+            }
+            if (values.workDir) {
+                service.workDir = values.workDir;
+            }
             return service;
         }
 
-        function openEditor(mode, service) {
+        function openEditor(mode, service, categoryPrefill) {
             closePicker();
             state.mode = mode;
             state.editTarget = null;
             state.ready = mode === "add";
+            state.favorite = mode === "edit" && service ? Boolean(service.favorite) : false;
 
             title.textContent = mode === "add" ? "Add service" : "Edit service";
             nameInput.value = (service && service.name) || "";
             urlInput.value = (service && service.url) || "";
+            descriptionInput.value = (service && service.description) || "";
             categoryInput.value = (service && service.category) || "";
-            favoriteInput.checked = Boolean(service && service.favorite);
+            // Adding from a category tab starts with that category selected;
+            // other views leave Category empty.
+            if (mode === "add" && categoryPrefill) {
+                categoryInput.value = categoryPrefill;
+            }
             iconInput.value = (service && service.icon) || "";
             accentInput.value = (service && service.accent) || defaultAccent;
             proxyInput.value = (service && service.proxy) || "";
             targetInput.value = (service && service.target) || "";
             redirectInput.checked = Boolean(service && service.redirect);
+            startCommandInput.value = (service && service.startCommand) || "";
+            stopCommandInput.value = (service && service.stopCommand) || "";
+            workDirInput.value = (service && service.workDir) || "";
+            coverInput.value = (service && service.cover) || "";
+            syncCoverPreview();
             updatePreview();
             syncURLRequired();
             syncRedirect();
@@ -1495,15 +2062,28 @@
             state.editTarget = null;
             state.ready = false;
             state.busy = false;
+            state.favorite = false;
             setStatus("", "info");
             closePicker();
             preview.className = "editor-preview-icon";
             preview.style.color = "";
             accentInput.value = defaultAccent;
+            descriptionInput.value = "";
             categoryInput.value = "";
-            favoriteInput.checked = false;
+            startCommandInput.value = "";
+            stopCommandInput.value = "";
+            workDirInput.value = "";
             iconName.textContent = "Choose an icon";
-            addButton.disabled = false;
+            coverInput.value = "";
+            coverFile.value = "";
+            coverPreviewImage.removeAttribute("src");
+            coverPreview.hidden = true;
+            coverRemove.hidden = true;
+            coverPick.textContent = "Choose image";
+            coverPick.disabled = false;
+            coverRemove.disabled = false;
+            coverFile.disabled = false;
+            reorderDone.disabled = false;
             iconChoose.disabled = false;
             redirectInput.checked = false;
             redirectInput.disabled = true;
@@ -1526,15 +2106,21 @@
                 }
                 var service = services[index];
                 state.editTarget = service;
+                state.favorite = Boolean(service.favorite);
                 nameInput.value = service.name || "";
                 urlInput.value = service.url || "";
+                descriptionInput.value = service.description || "";
                 categoryInput.value = service.category || "";
-                favoriteInput.checked = Boolean(service.favorite);
                 iconInput.value = service.icon || "";
                 accentInput.value = service.accent || defaultAccent;
                 proxyInput.value = service.proxy || "";
                 targetInput.value = service.target || "";
                 redirectInput.checked = Boolean(service.redirect);
+                startCommandInput.value = service.startCommand || "";
+                stopCommandInput.value = service.stopCommand || "";
+                workDirInput.value = service.workDir || "";
+                coverInput.value = service.cover || "";
+                syncCoverPreview();
                 state.ready = true;
                 updatePreview();
                 syncURLRequired();
@@ -1671,82 +2257,6 @@
             }
         }
 
-        // Tiles carry a root-relative or absolute link; resolving against the
-        // page makes the copied value usable from chat or a terminal.
-        function absoluteTileURL(tile) {
-            var link = tile.dataset.link || "";
-            try {
-                return new URL(link, window.location.href).href;
-            } catch (err) {
-                return link;
-            }
-        }
-
-        function setCopyStatus(text) {
-            if (!copyStatus) {
-                return;
-            }
-            copyStatus.textContent = text;
-        }
-
-        // The dashboard is served over plain HTTP on the LAN, where the async
-        // clipboard is unavailable, so keep a selection-based fallback.
-        function legacyCopy(text) {
-            var area = document.createElement("textarea");
-            area.value = text;
-            area.setAttribute("readonly", "");
-            area.style.position = "fixed";
-            area.style.top = "-1000px";
-            area.style.opacity = "0";
-            document.body.appendChild(area);
-            var copied = false;
-            try {
-                area.select();
-                copied = typeof document.execCommand === "function" &&
-                    document.execCommand("copy");
-            } catch (err) {
-                copied = false;
-            }
-            if (area.parentNode) {
-                area.parentNode.removeChild(area);
-            }
-            return copied;
-        }
-
-        function markCopied(button) {
-            button.classList.add("is-copied");
-            setTimeout(function () {
-                button.classList.remove("is-copied");
-            }, 1500);
-        }
-
-        function copyTileURL(tile, button) {
-            var url = absoluteTileURL(tile);
-
-            function succeed() {
-                setCopyStatus("URL copied.");
-                markCopied(button);
-            }
-
-            function fallback() {
-                if (legacyCopy(url)) {
-                    succeed();
-                } else {
-                    setCopyStatus("Could not copy the URL.");
-                }
-            }
-
-            try {
-                if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-                    navigator.clipboard.writeText(url).then(succeed, fallback);
-                    return;
-                }
-            } catch (err) {
-                // Fall through to the selection-based copy.
-            }
-            fallback();
-        }
-
         grid.addEventListener("click", function (event) {
             var button = event.target && event.target.closest
                 ? event.target.closest("button[data-action]")
@@ -1759,36 +2269,28 @@
                 return;
             }
             var action = button.dataset.action;
-            // Copy is view-mode behaviour: it must work without the Edit toggle.
-            if (action === "copy") {
+            // Commands and favourites are view-mode actions.
+            if (action === "start" || action === "stop") {
                 event.preventDefault();
-                copyTileURL(tile, button);
+                runServiceAction(tile, action);
                 return;
             }
-            if (!state.editing) {
+            if (action === "favorite") {
+                event.preventDefault();
+                toggleFavorite(tile, button);
                 return;
             }
-            event.preventDefault();
-            if (action === "edit") {
-                beginEdit(tile);
-            } else if (action === "remove") {
-                openConfirmDialog(tile);
-            }
-        });
-
-        addButton.addEventListener("click", function () {
-            if (!state.busy) {
-                openEditor("add", null);
-            }
-        });
-
-        editToggle.addEventListener("click", function () {
-            setEditing(!state.editing);
         });
 
         cancelButton.addEventListener("click", function () {
             if (!state.busy) {
                 closeEditor();
+            }
+        });
+
+        reorderDone.addEventListener("click", function () {
+            if (!state.busy && state.reorderMode) {
+                setReorderMode(false);
             }
         });
 
@@ -1804,6 +2306,128 @@
 
         confirmDialog.addEventListener("close", resetConfirmDialog);
 
+        main.addEventListener("contextmenu", function (event) {
+            if (anyDialogOpen() || reorder.tile) {
+                return;
+            }
+            var target = event.target;
+            var tile = target && target.closest ? target.closest(".tile") : null;
+            if (tile && grid.contains(tile)) {
+                event.preventDefault();
+                openContextMenu(event.clientX, event.clientY, tile);
+                return;
+            }
+            if (target && target.closest &&
+                target.closest("input, textarea, select, [contenteditable='true'], a, button")) {
+                return;
+            }
+            event.preventDefault();
+            openContextMenu(event.clientX, event.clientY, null);
+        });
+
+        contextMenu.addEventListener("click", function (event) {
+            var item = event.target && event.target.closest
+                ? event.target.closest("[data-context-action]")
+                : null;
+            if (!item || !contextMenu.contains(item) || item.hidden || item.disabled) {
+                return;
+            }
+            event.preventDefault();
+            var action = item.dataset.contextAction;
+            var tile = state.contextTargetTile;
+            closeContextMenu(false);
+            if (action === "add") {
+                if (!state.busy) {
+                    var categoryPrefill = activeFilter.type === "category" ? activeFilter.value : "";
+                    openEditor("add", null, categoryPrefill);
+                }
+            } else if (action === "reorder") {
+                setReorderMode(true);
+            } else if (action === "edit") {
+                if (tile && !state.busy) {
+                    beginEdit(tile);
+                }
+            } else if (action === "remove") {
+                if (tile) {
+                    openConfirmDialog(tile);
+                }
+            }
+        });
+
+        contextMenu.addEventListener("keydown", function (event) {
+            if (!state.contextOpen) {
+                return;
+            }
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                closeContextMenu(true);
+                return;
+            }
+            if (event.key === "Tab") {
+                closeContextMenu(false);
+                return;
+            }
+            var items = visibleContextItems();
+            if (!items.length) {
+                return;
+            }
+            var index = items.indexOf(document.activeElement);
+            if (index < 0) {
+                index = 0;
+            }
+            var nextIndex = -1;
+            if (event.key === "ArrowDown") {
+                nextIndex = (index + 1) % items.length;
+            } else if (event.key === "ArrowUp") {
+                nextIndex = (index - 1 + items.length) % items.length;
+            } else if (event.key === "Home") {
+                nextIndex = 0;
+            } else if (event.key === "End") {
+                nextIndex = items.length - 1;
+            }
+            if (nextIndex >= 0) {
+                event.preventDefault();
+                items[nextIndex].focus();
+            }
+        });
+
+        document.addEventListener("keydown", function (event) {
+            if (event.key !== "Escape" || !state.contextOpen) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            closeContextMenu(true);
+        });
+
+        document.addEventListener("pointerdown", function (event) {
+            if (!state.contextOpen) {
+                return;
+            }
+            var target = event.target;
+            if (contextMenu && target && contextMenu.contains(target)) {
+                return;
+            }
+            closeContextMenu(false);
+        });
+
+        main.addEventListener("scroll", function () {
+            if (state.contextOpen) {
+                closeContextMenu(false);
+            }
+        });
+        window.addEventListener("resize", function () {
+            if (state.contextOpen) {
+                closeContextMenu(false);
+            }
+        });
+        window.addEventListener("blur", function () {
+            if (state.contextOpen) {
+                closeContextMenu(false);
+            }
+        });
+
         if (sidebar) {
             sidebar.addEventListener("click", function (event) {
                 var button = event.target && event.target.closest
@@ -1813,7 +2437,7 @@
                     return;
                 }
                 var filter = button.dataset.filter || "";
-                if (filter === "all" || filter === "recent" || filter === "favorite") {
+                if (filter === "all" || filter === "favorite") {
                     setActiveFilter(filter, "");
                 } else if (button.dataset.category) {
                     setActiveFilter("category", button.dataset.category);
@@ -1857,45 +2481,6 @@
             }
         }
 
-        // A tile click is also a recent visit. Recording must not prevent the
-        // link's own navigation, so this listener never calls preventDefault.
-        grid.addEventListener("click", function (event) {
-            var link = event.target && event.target.closest
-                ? event.target.closest("a.btn")
-                : null;
-            if (!link || !grid.contains(link)) {
-                return;
-            }
-            var tile = link.closest(".tile");
-            if (!tile) {
-                return;
-            }
-            recordRecent(tile.dataset.name || link.textContent,
-                tile.dataset.link || link.getAttribute("href") || "");
-        });
-
-        if (recentLinks) {
-            recentLinks.addEventListener("click", function (event) {
-                var link = event.target && event.target.closest
-                    ? event.target.closest("a.recent-link")
-                    : null;
-                if (!link || !recentLinks.contains(link)) {
-                    return;
-                }
-                recordRecent(link.dataset.name || link.textContent,
-                    link.dataset.url || link.getAttribute("href") || "");
-            });
-        }
-
-        if (densityToggle) {
-            densityToggle.addEventListener("click", function () {
-                var compact = !document.body.classList.contains("is-compact");
-                applyDensity(compact);
-                writeStorage(densityStorageKey, compact ? "compact" : "comfortable");
-            });
-            applyDensity(readStorage(densityStorageKey) === "compact");
-        }
-
         if (shortcutsHelp) {
             shortcutsHelp.addEventListener("click", openShortcuts);
         }
@@ -1916,10 +2501,12 @@
             if (event.key === "?") {
                 event.preventDefault();
                 openShortcuts();
-            } else if (event.key === "e" || event.key === "E") {
+            } else if (event.key === "Escape" && state.reorderMode) {
+                if (navOpen || reorder.tile) {
+                    return;
+                }
                 event.preventDefault();
-                closeNav(true);
-                setEditing(!state.editing);
+                setReorderMode(false);
             }
         });
 
@@ -1957,6 +2544,8 @@
 
         buildIconPicker();
         buildCategoryList();
+        updateSidebarCounts();
+        updateHealthSummary(false, false);
 
         iconChoose.addEventListener("click", function () {
             if (state.busy) {
@@ -2071,8 +2660,31 @@
             syncRedirect();
         });
 
+        coverPick.addEventListener("click", function () {
+            if (!state.busy) {
+                coverFile.click();
+            }
+        });
+
+        coverFile.addEventListener("change", function () {
+            var file = coverFile.files && coverFile.files[0];
+            coverFile.value = "";
+            if (file) {
+                processCoverFile(file);
+            }
+        });
+
+        coverRemove.addEventListener("click", function () {
+            if (state.busy) {
+                return;
+            }
+            coverInput.value = "";
+            coverFile.value = "";
+            setStatus("", "info");
+            syncCoverPreview();
+        });
+
         // The dialog starts closed with no prefix, so the redirect cannot apply.
-        setEditing(false);
         syncRedirect();
         updateSaveEnabled();
         setStatus("", "info");
@@ -2082,7 +2694,6 @@
             window.visualViewport.addEventListener("scroll", syncDialogViewport);
         }
 
-        renderRecents(readRecents());
         if (clock) {
             updateClock();
             setInterval(updateClock, 30000);

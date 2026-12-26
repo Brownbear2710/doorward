@@ -16,8 +16,26 @@ import (
 var files embed.FS
 
 // Index is the dashboard template. Handlers render it per request so the live
-// service list always shows up.
-var Index = template.Must(template.ParseFS(files, "index.html"))
+// service list always shows up. coverURL marks a validated cover data URL as a
+// safe URL so html/template keeps it in the img src instead of #ZgotmplZ.
+// routeLabel picks the relative URL, then the proxy prefix, otherwise a
+// generic label; tiles never render an absolute external host.
+var Index = template.Must(template.New("index.html").Funcs(template.FuncMap{
+	"coverURL": func(cover string) template.URL {
+		return template.URL(cover)
+	},
+	"routeLabel": routeLabel,
+}).ParseFS(files, "index.html"))
+
+func routeLabel(url, proxy string) string {
+	if strings.HasPrefix(url, "/") {
+		return url
+	}
+	if proxy != "" {
+		return proxy
+	}
+	return "External link"
+}
 
 var publicServer = http.FileServerFS(mustSub(files, "public"))
 
